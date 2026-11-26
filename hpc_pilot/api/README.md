@@ -4,6 +4,27 @@ This component connects to Slurm and Warewulf through their existing APIs.
 It provides terminal commands, client settings, and administrator setup helpers.
 No LLM is needed.
 
+## CLI code layout
+
+The terminal interface has three responsibility groups:
+
+| Group | Files | Responsibility |
+| --- | --- | --- |
+| Common | `cli.py` | Entry point, config commands/loading, dispatch, JSON output, errors, shared options, and setting precedence |
+| Slurm | `_cli_slurm.py` | Slurm arguments, JWT selection, API-version discovery, and queries |
+| Warewulf | `_cli_warewulf.py` | Warewulf arguments, credentials, and queries |
+
+Each service module exposes `register(services)` to define its commands and
+`run(args, section, context)` to return a result. `cli.py` prints that result and
+handles failures consistently. Shared helpers also live in `cli.py`; service modules
+are imported inside `main()` after those helpers are defined to avoid circular
+imports. The per-invocation context tracks the active credential for redaction in
+error messages.
+
+Slurm and Warewulf bind each resource to a query handler. Unknown commands are
+rejected by argparse. The HTTP clients in `slurm.py` and `warewulf.py` also work
+without the CLI.
+
 ## Quick start
 
 Run from the repository root on the controller, using Python 3.11+.
@@ -18,7 +39,11 @@ python -m hpc_pilot.api config init
 ```
 
 Settings live at `~/.hpc-pilot/api/config.ini` for both source checkouts and
-installed packages. Review that file, then set up the services you need:
+installed packages. `config init` preserves an existing file. Use `url = host:port`
+for each service, for example `url = 127.0.0.1:6820` for local Slurm or
+`url = headnode:6820` for a remote controller. Replace any old `port` key with `url`;
+port-only settings are unsupported.
+Review that file, then set up the services you need:
 
 ```bash
 sudo /usr/bin/python3 -m hpc_pilot.api.setup_slurm
@@ -65,7 +90,7 @@ hpc_pilot/api/
 Rules for API files:
 
 - Use `.ini` for settings and `<service>.env` for private credentials.
-- Keep ports, API usernames, timeouts, and the Slurm API version in `config.ini`;
+- Keep URLs, API usernames, timeouts, and the Slurm API version in `config.ini`;
   keep passwords and JWTs out of both the INI file and its public template.
 - Store persistent credentials under `api/credentials/`. Slurm JWTs are issued
   on demand and held in memory, with no persistent JWT file.
@@ -79,13 +104,13 @@ The main client settings are:
 
 ```ini
 [slurm]
-port = 6820
+url = 127.0.0.1:6820
 api_version = auto
 user =
 timeout = 10
 
 [warewulf]
-port = 9873
+url = 127.0.0.1:9873
 user = hpc-pilot
 timeout = 10
 ```
@@ -93,9 +118,11 @@ timeout = 10
 - A blank Slurm `user` uses the current Linux account. `api_version = auto`
   discovers the newest scheduler API exposed by the server; Slurm setup records
   the version it verified.
-- Both services connect to `http://127.0.0.1:<port>`. Ports must be integers
-  from 1 to 65535. `timeout` is the HTTP request timeout in seconds and must
-  be positive and finite.
+- Both services accept an address such as `10.0.0.1:6820` or `headnode:6820`,
+  with an optional path prefix. HTTP is added internally; no prefix is required.
+  Explicit HTTPS URLs remain supported when TLS is needed. For IPv6, use brackets,
+  such as `[::1]:6820`. Localhost addresses remain the defaults. `timeout` is the
+  HTTP request timeout in seconds and must be positive and finite.
 - `warewulf.user` names a separate API account. Its default, `hpc-pilot`, is a
   service identity, independent of anyone's Linux login. Customize it in your
   configuration before setup if needed.
@@ -125,26 +152,44 @@ resolve from the current working directory. `~` expands to the invoking user's h
 when setup runs under `sudo`.
 
 Connection precedence is **command-line options > environment variables > INI
-settings > built-in defaults**. Environment overrides are `SLURM_REST_PORT`,
-`SLURM_USER`, `SLURM_API_VERSION`, `WAREWULF_REST_PORT`, and `WAREWULF_API_USER`.
-Use port variables for local connections. Old `SLURM_REST_URL` and
-`WAREWULF_REST_URL` exports produce an error asking you to replace them.
+settings > built-in defaults**. Environment overrides are `SLURM_REST_URL`,
+`SLURM_USER`, `SLURM_API_VERSION`, `WAREWULF_REST_URL`, and `WAREWULF_API_USER`.
+Replace former `*_REST_PORT` exports with addresses such as `headnode:6820` in
+`*_REST_URL`. The existing `url` key and `--url` flag accept these bare addresses too.
 
-Connection flags such as `--port`, `--user`, and `--timeout` go before the
+Connection flags such as `--url`, `--user`, and `--timeout` go before the
 resource, but ordinary usage needs only the service and operation. Use
 `python -m hpc_pilot.api slurm --help`
 or `python -m hpc_pilot.api warewulf --help` to inspect them.
 
 ```bash
-python -m hpc_pilot.api slurm --port 6820 --timeout 20 ping
-python -m hpc_pilot.api warewulf --port 9873 nodes
+python -m hpc_pilot.api slurm --url 127.0.0.1:6820 --timeout 20 ping
+python -m hpc_pilot.api warewulf --url 127.0.0.1:9873 nodes
 ```
 
 Only the settings in `config.example.ini` are accepted. Unknown keys or sections
-produce an error, including the former `url`, `ca_file`, `auto_token`,
-`credentials_file`, and `[setup]` settings. Use `port` and remove obsolete keys
+produce an error, including the former `port`, `ca_file`, `auto_token`,
+`credentials_file`, and `[setup]` settings. Replace `port = 6820` with `url = 127.0.0.1:6820` (and
+likewise for Warewulf), and remove obsolete keys
 when updating an older INI. Configuration migration and automatic format
 conversion are no longer part of the client.
+
+## Remote clients
+
+Use a reachable address such as `url = headnode:6820` (HTTP). For a TLS endpoint,
+provide HTTPS explicitly, for example `url = https://headnode.example.edu/slurm`
+or `url = https://headnode.example.edu/warewulf`, with the paths/ports supplied by
+your administrator. An IP address such as `https://10.0.0.1:8443` is also accepted;
+the server certificate must match that address. HTTPS uses the system's trusted
+certificates; install your site's CA in the trust store when needed.
+
+Changing the client URL does not expose a server or configure TLS/firewalls.
+Setup helpers still configure localhost access. For direct remote access, arrange
+an HTTPS listener/proxy and Warewulf's allowed subnets, or use an SSH tunnel.
+Remote Slurm clients can supply `SLURM_JWT` and `SLURM_USER`; automatic token issuance
+still requires a locally usable `scontrol`. Warewulf accepts `WAREWULF_API_USER`
+and `WAREWULF_API_PASSWORD` or its existing private credentials file. Run setup
+on the controller, not on the remote client.
 
 ## Authentication
 
@@ -169,7 +214,7 @@ is separate from Linux login accounts; it is defined in `/etc/warewulf/auth.conf
 The server's password hash cannot replace the client password.
 
 Authentication helpers live alongside their service clients. There is no shared
-`auth.py` module, authentication switch, or configurable credential-file path.
+`auth.py` module.
 
 ## Slurm setup and usage
 
@@ -199,7 +244,9 @@ The helper handles a single-file controller configuration and local accounting.
 Included configurations, external JWKS, disabled user token issuance, or remote
 accounting require coordinated site-specific setup; it reports these cases
 rather than replacing that policy. The local listener always uses
-`http://127.0.0.1:<port>` with the port from `[slurm]`.
+`http://127.0.0.1:<port>` with the port extracted from `[slurm].url`.
+Automatic setup accepts local bare addresses or local HTTP URLs; use a separate local configuration
+when setting up a server whose clients use remote/proxy URLs.
 
 Stop an earlier foreground REST daemon before switching to the persistent
 service so both do not compete for the same port. Successful setup needs no
@@ -235,7 +282,7 @@ References: [JWT setup guide](https://slurm.schedmd.com/jwt.html),
 `setup_warewulf` enables the existing daemon's localhost management API, preserves
 existing users, and creates the API account specified in the private settings.
 It reads the existing listener port from `/etc/warewulf/warewulf.conf` and saves
-that port in the client INI. Editing the client port alone does not change the
+a localhost URL with that port in the client INI. Editing the client URL alone does not change the
 Warewulf provisioning listener.
 
 It generates a password and saves credentials with mode `0600` for the invoking
@@ -273,8 +320,8 @@ References: [API and authentication](https://warewulf.org/docs/v4.6.x/server/api
 | Slurm HTTP 401/500 | Remove an expired exported `SLURM_JWT` to use automatic issuance; check the configured user and daemon logs. |
 | Warewulf HTTP 401 | Verify the configured API account and private credentials file, or rerun setup. |
 | Warewulf HTTP 403 | Connect from localhost or an SSH tunnel; inspect the API subnet restrictions. |
-| HTTP 404 | Check the service port, API version, and resource. |
-| Unsupported settings or an old URL variable | Compare the INI with `config.example.ini`; replace URL exports with the corresponding `*_REST_PORT` variables. |
+| HTTP 404 | Check the service URL, API version, and resource. |
+| Unsupported settings | Compare the INI with `config.example.ini`; replace `port` with `url` and use `*_REST_URL` environment variables. |
 | Setup fails | Applied changes remain in place. Inspect the error and service state, fix the cause, and rerun; restart affected services if needed. |
 
 ## Layout and verification

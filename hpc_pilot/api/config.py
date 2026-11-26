@@ -8,17 +8,40 @@ import os
 import pwd
 import tempfile
 from pathlib import Path
-
+from urllib.parse import urlsplit
 
 SLURM_CONF = Path("/etc/slurm/slurm.conf")
 SLURM_SERVICE_USER = "slurmrestd"
 
 
-def local_url(port: str | int) -> str:
-    """Construct a loopback endpoint from a validated TCP port."""
-    if not str(port).isascii() or not str(port).isdigit() or not 1 <= int(port) <= 65535:
-        raise ValueError("Service port must be an integer between 1 and 65535.")
-    return f"http://127.0.0.1:{int(port)}"
+def service_url(value: str) -> str:
+    """Accept host[:port][/path]; add HTTP internally when no scheme is supplied."""
+    if "://" not in value:
+        value = f"http://{value}"
+    url = urlsplit(value)
+    if (
+        url.scheme not in ("http", "https")
+        or not url.hostname
+        or url.username is not None
+        or url.password is not None
+        or url.query
+        or url.fragment
+        or url.port == 0
+        or any(c.isspace() or ord(c) < 32 for c in value)
+    ):
+        raise ValueError(
+            "Invalid service address; use host:port or an HTTP(S) URL "
+            "without credentials, query, or fragment."
+        )
+    return value.rstrip("/")
+
+
+def setup_port(value: str) -> int:
+    """Automatic server setup stays local, regardless of remote client support."""
+    url = urlsplit(service_url(value))
+    if url.scheme != "http" or url.hostname not in ("127.0.0.1", "localhost") or url.path:
+        raise ValueError("Automatic setup requires a local address such as 127.0.0.1:<port>.")
+    return url.port or 80
 
 
 def client_home() -> Path:
@@ -78,13 +101,19 @@ def load_config(
         if supplied.defaults():
             raise ValueError("Use explicit service sections instead of [DEFAULT].")
         for section in supplied.sections():
-            if section not in result or supplied[section].keys() - result[section].keys():
-                raise ValueError(f"Unsupported settings in [{section}]; see config.example.ini.")
+            if section not in result:
+                raise ValueError(f"Unsupported section [{section}] in {selected}.")
+            unknown = supplied[section].keys() - result[section].keys()
+            if unknown:
+                raise ValueError(
+                    f"Unsupported settings in [{section}] in {selected}: "
+                    f"{', '.join(sorted(unknown))}; see config.example.ini."
+                )
         result.read_dict(supplied)
     elif path is not None or os.environ.get("HPC_PILOT_API_CONFIG"):
         raise ValueError(f"API configuration does not exist: {selected}")
-    for section in result.sections():
-        local_url(result[section]["port"])
+    for section in ("slurm", "warewulf"):
+        service_url(result[section]["url"])
     return result
 
 
@@ -144,7 +173,8 @@ def update_config(
         if (values or {}).keys() - settings[service].keys():
             raise ValueError(f"Unsupported settings in [{service}]; see config.example.ini.")
         settings[service].update(values or {})
-        local_url(settings[service]["port"])
+        if service in ("slurm", "warewulf"):
+            service_url(settings[service]["url"])
         stream = io.StringIO()
         settings.write(stream)
         text = stream.getvalue()

@@ -187,8 +187,8 @@ def setup(
     conf = config.SLURM_CONF
     original = conf.read_text()
     current = slurm_settings(original)
-    url = config.local_url(settings["slurm"]["port"])
-    port = int(settings["slurm"]["port"])
+    port = config.setup_port(settings["slurm"]["url"])
+    url = f"http://127.0.0.1:{port}"
     version = settings["slurm"].get("api_version", "auto").strip() or "auto"
     slurm_user = pwd.getpwnam(current.get("slurmuser", "slurm"))
     if "statesavelocation" not in current:
@@ -290,7 +290,7 @@ def setup(
         path,
         "slurm",
         {
-            "port": str(port),
+            "url": f"127.0.0.1:{port}",
             "api_version": selected,
             "user": "",
         },

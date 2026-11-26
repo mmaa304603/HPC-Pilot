@@ -66,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Run with sudo: sudo /usr/bin/python3 -m hpc_pilot.api.setup_warewulf")
     try:
         settings, selected_path, client_user = config.setup_configuration(args.config)
+        config.setup_port(settings["warewulf"]["url"])
         api_user = args.api_user or settings["warewulf"]["user"]
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", api_user):
             parser.error(
@@ -148,7 +149,7 @@ def _setup(
             api_config_path,
             "warewulf",
             {
-                "port": str(port),
+                "url": f"127.0.0.1:{port}",
                 "user": api_user,
             },
             uid=owner.pw_uid,
