@@ -12,6 +12,7 @@ from typing import Any
 
 from hpc_pilot.api import config
 from hpc_pilot.api.slurm import SlurmAPIError
+from hpc_pilot.api.spack import SpackAPIError
 from hpc_pilot.api.warewulf import WarewulfAPIError
 
 
@@ -46,7 +47,7 @@ def rest_connection(args: argparse.Namespace, section: Any, prefix: str) -> tupl
 
 def main(argv: list[str] | None = None) -> int:
     # Load services after shared helpers are defined; services import them here.
-    from hpc_pilot.api import _cli_slurm, _cli_warewulf
+    from hpc_pilot.api import _cli_slurm, _cli_spack, _cli_warewulf
 
     parser = argparse.ArgumentParser(
         prog="hpc-pilot-api", description="Use HPC service adapters directly (no LLM required)."
@@ -61,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     settings_operations.add_parser(
         "init", help="Create the default settings file without overwriting an existing file"
     )
-    for service in (_cli_slurm, _cli_warewulf):
+    for service in (_cli_slurm, _cli_warewulf, _cli_spack):
         service.register(services)
     args = parser.parse_args(argv)
     context = CommandContext(parser)
@@ -77,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except (
         SlurmAPIError,
+        SpackAPIError,
         WarewulfAPIError,
         ValueError,
         OSError,

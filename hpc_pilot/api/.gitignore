@@ -7,3 +7,6 @@ tests/*
 !/config.example.ini
 *.env
 /credentials/
+
+spack_server/*.yaml
+!spack_server/server.example.yaml

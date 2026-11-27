@@ -13,6 +13,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+spack-api = [
+    "fastapi>=0.115,<1",
+    "pydantic>=2,<3",
+    "uvicorn>=0.30,<1",
+]
+
 telegram = [
     "python-telegram-bot>=21.0",
 ]
@@ -50,7 +56,9 @@ build-backend = "setuptools.build_meta"
 include = ["hpc_pilot*"]
 
 [tool.setuptools.package-data]
+"hpc_pilot.hermes_plugin" = ["plugin.yaml", "skin.yaml"]
 "hpc_pilot.api" = ["config.example.ini"]
+"hpc_pilot.api.spack_server" = ["server.example.yaml"]
 
 [tool.ruff]
 line-length = 100

@@ -112,7 +112,7 @@ def load_config(
         result.read_dict(supplied)
     elif path is not None or os.environ.get("HPC_PILOT_API_CONFIG"):
         raise ValueError(f"API configuration does not exist: {selected}")
-    for section in ("slurm", "warewulf"):
+    for section in ("slurm", "warewulf", "spack"):
         service_url(result[section]["url"])
     return result
 
@@ -173,7 +173,7 @@ def update_config(
         if (values or {}).keys() - settings[service].keys():
             raise ValueError(f"Unsupported settings in [{service}]; see config.example.ini.")
         settings[service].update(values or {})
-        if service in ("slurm", "warewulf"):
+        if service in ("slurm", "warewulf", "spack"):
             service_url(settings[service]["url"])
         stream = io.StringIO()
         settings.write(stream)
