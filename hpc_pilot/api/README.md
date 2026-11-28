@@ -167,6 +167,12 @@ python -m hpc_pilot.api warewulf nodes
 python -m hpc_pilot.api warewulf profiles
 python -m hpc_pilot.api warewulf images
 python -m hpc_pilot.api warewulf overlays
+python -m hpc_pilot.api warewulf capabilities
+python -m hpc_pilot.api warewulf schema
+python -m hpc_pilot.api warewulf node-raw node01
+python -m hpc_pilot.api warewulf node-fields node01
+python -m hpc_pilot.api warewulf node-overlays node01
+python -m hpc_pilot.api warewulf overlay-file site /etc/hosts.ww --render node01
 ```
 
 Setup enables the existing
@@ -174,6 +180,83 @@ listener's localhost API, creates/reuses the configured API account and password
 restarts `warewulfd`, and saves the listener URL. Restarting briefly interrupts
 provisioning requests. The API account is separate from your Linux login.
 Append an identifier to inspect one resource.
+
+### Warewulf Python client
+
+The adapter calls the existing `warewulfd` REST API. It requires no additional
+gateway, `wwctl` installation on the client, local data models, or version matrix.
+Authentication continues to use `make_warewulf_client()` and the shared credential
+configuration described above.
+
+| Area | Client methods |
+| --- | --- |
+| Discovery | `schema`, `capabilities` |
+| Inventory | `query("nodes" / "profiles" / "images" / "overlays", identifier=None)` |
+| Node details | `node_raw`, `node_fields`, `node_overlays` |
+| Nodes | `create_node`, `update_node`, `delete_node` |
+| Profiles | `create_profile`, `update_profile`, `delete_profile` |
+| Images | `import_image`, `rename_image`, `build_image`, `delete_image` |
+| Overlays | `create_overlay`, `delete_overlay`, `build_overlays` |
+| Overlay files | `overlay_file`, `write_overlay_file`, `delete_overlay_file` |
+
+`schema()` reads `/api/docs/openapi.json` and caches it per client;
+`schema(refresh=True)` refreshes it. `capabilities()` lists the advertised native
+paths and methods. Extended reads and all writes check their endpoint and method
+against that schema; unavailable operations raise
+`WarewulfAPIError(code="unsupported_operation")`. The original four inventory
+queries remain usable without schema discovery. Responses retain native JSON,
+including strings and arrays returned by overlay builds. Endpoint checks do not
+validate all payload fields or grant permission to change the cluster.
+
+Node and profile methods accept complete native request bodies with their
+`node` or `profile` envelope. Consult the deployed schema for fields; PATCH uses
+Warewulf's merge semantics, so do not assume that an empty value clears a field.
+For example, after the caller has authorized the change:
+
+```python
+from hpc_pilot.api.clients import make_warewulf_client
+
+warewulf = make_warewulf_client(overrides={"timeout": 300})
+warewulf.create_node("node01", {"node": {"profiles": ["compute"]}})
+warewulf.update_node("node01", {"node": {"profiles": ["compute", "gpu"]}})
+warewulf.import_image("rocky9", {"uri": "docker://rockylinux:9"})
+warewulf.build_image("rocky9")
+warewulf.write_overlay_file("site", "/etc/motd", "Managed by HPC-Pilot\n")
+warewulf.build_overlays("node01")
+```
+
+The example assumes the referenced profiles and overlay already exist. Native
+image import accepts OCI registry `docker://` URIs; it does not upload local image
+files from the client.
+`create_node`, `create_profile`, and `write_overlay_file` default to
+`create_only=True`, sending native `If-None-Match: *` only when the endpoint
+advertises that header. Otherwise they raise `unsupported_feature` before writing.
+Set `create_only=False` explicitly when replacement is intended; PUT can replace
+an existing node/profile, whereas PATCH updates it. Header support and overlay
+file writes were added in [Warewulf 4.6.3](https://warewulf.org/docs/v4.6.x/release/v4.6.3.html).
+The server schema determines what this installation supports.
+
+`overlay_file` returns native `contents` and file metadata; `write_overlay_file`
+sends text in the native `content` field. Paths may be relative to the overlay or
+start with `/`; traversal, backslashes, control characters, and literal `%`/`+`
+are rejected to avoid ambiguous decoding by the server. This is a text-file API,
+not a binary upload or arbitrary remote file API. `force` and `cleanup` default to
+false on deletion. `build_overlays()` with no identifier builds for all nodes.
+
+Imports and builds run synchronously and may need a longer timeout. Requests are
+never retried automatically; after a timeout or interrupted mutation, inspect
+server state before retrying. Native writes execute immediately. The Warewulf CLI
+exposes inspection commands; mutations are available through the Python client.
+
+This covers the native API pieces needed for node/profile management, image
+import/build/delete, and overlay editing/building. Bulk node operations would use
+individual requests and are not atomic. The current AI `node_status` tool uses
+`wwctl node list`, which inventory queries cover; actual `wwctl node status`
+provisioning status is a separate capability. Power control, DHCP/TFTP/NFS configuration,
+service status, image shell commands/Spack installation, and Git-based overlay
+history/revert are not provided by these native endpoints. They need separate
+service support or later orchestration. Existing AI tools and workflows are
+unchanged in this update.
 
 ## Spack setup and usage
 

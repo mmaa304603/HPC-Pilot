@@ -19,6 +19,16 @@ def register(services: Any) -> None:
         command = commands.add_parser(resource, help=f"List or inspect {resource}")
         command.add_argument("identifier", nargs="?")
         command.set_defaults(operation_handler=partial(_query, resource=resource))
+    for name in ("schema", "capabilities", "node-raw", "node-fields", "node-overlays"):
+        command = commands.add_parser(name, help=f"Read Warewulf {name}")
+        if name.startswith("node-"):
+            command.add_argument("identifier")
+        command.set_defaults(operation_handler=_inspect)
+    command = commands.add_parser("overlay-file", help="Read an overlay file or render a template")
+    command.add_argument("identifier", help="Overlay name")
+    command.add_argument("path", help="File path within the overlay")
+    command.add_argument("--render", metavar="NODE", help="Render the template for a node")
+    command.set_defaults(operation_handler=_inspect)
     parser.set_defaults(handler=run)
 
 
@@ -33,3 +43,12 @@ def run(args: argparse.Namespace, section: Any, context: CommandContext) -> Any:
 
 def _query(client: WarewulfClient, args: argparse.Namespace, *, resource: str) -> Any:
     return client.query(resource, args.identifier)
+
+
+def _inspect(client: WarewulfClient, args: argparse.Namespace) -> Any:
+    method = getattr(client, args.operation.replace("-", "_"))
+    if args.operation == "overlay-file":
+        return method(args.identifier, args.path, render=args.render)
+    if args.operation.startswith("node-"):
+        return method(args.identifier)
+    return method()

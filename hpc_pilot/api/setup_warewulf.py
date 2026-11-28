@@ -19,6 +19,22 @@ from hpc_pilot.api.config import atomic_write
 from hpc_pilot.api.warewulf import WarewulfAPIError, WarewulfClient, read_credentials
 
 
+def password_hash(password: str) -> str:
+    """Generate Warewulf's native bcrypt hash without the removed crypt module."""
+    try:
+        import bcrypt
+    except ImportError:
+        raise RuntimeError(
+            "Warewulf setup requires bcrypt. Install it into the Python environment "
+            "running setup using uv pip install --python /path/to/python bcrypt."
+        ) from None
+    encoded = password.encode("utf-8")
+    if not encoded or len(encoded) > 72:
+        raise ValueError("Warewulf API passwords must contain 1–72 UTF-8 bytes.")
+    # crypt.METHOD_BLOWFISH rounds=4096 corresponds to bcrypt's logarithmic cost 12.
+    return bcrypt.hashpw(encoded, bcrypt.gensalt(rounds=12, prefix=b"2b")).decode("ascii")
+
+
 def configuration_texts(
     config_text: str, auth_text: str, username: str, password_hash: str
 ) -> tuple[str, str, int]:
@@ -96,8 +112,6 @@ def _setup(
     client_dir: Path | None = None,
     api_config_path: Path | None = None,
 ) -> int:
-    import crypt
-
     import yaml
 
     version = subprocess.run(["wwctl", "version"], check=True, capture_output=True, text=True)
@@ -108,7 +122,10 @@ def _setup(
     auth_path = config_path.with_name("auth.conf")
     client_dir = client_dir or config.api_directory(Path(owner.pw_dir))
     credentials_path = client_dir / "credentials" / "warewulf.env"
-    if any(path.is_symlink() for path in (config_path, auth_path, credentials_path.parent, credentials_path)):
+    if any(
+        path.is_symlink()
+        for path in (config_path, auth_path, credentials_path.parent, credentials_path)
+    ):
         raise ValueError("Configuration and credential paths must not be symlinks.")
     config_text = config_path.read_text()
     auth_text = auth_path.read_text() if auth_path.exists() else "users: []\n"
@@ -128,11 +145,8 @@ def _setup(
                 "API user already exists without saved credentials; use --api-user NAME."
             )
         password = secrets.token_urlsafe(32)
-    password_hash = crypt.crypt(password, crypt.mksalt(crypt.METHOD_BLOWFISH, rounds=4096))
-    if not password_hash or not password_hash.startswith("$2"):
-        raise RuntimeError("System crypt does not support bcrypt password hashing.")
     new_config, new_auth, port = configuration_texts(
-        config_text, auth_text, api_user, password_hash
+        config_text, auth_text, api_user, password_hash(password)
     )
     url = f"http://127.0.0.1:{port}"
     env_text = "".join(

@@ -10,6 +10,8 @@ dependencies = [
     "python-dotenv>=1.0",
     # Read config.yaml
     "pyyaml>=6.0",
+    # Warewulf API credential setup (stdlib crypt was removed in Python 3.13)
+    "bcrypt>=4.0",
 ]
 
 [project.optional-dependencies]

@@ -28,9 +28,17 @@ locations for separating development from an installed service:
 
 The examples below use your selected Python 3.13+ interpreter. Compatibility with
 the pinned Spack and Clingo versions still needs verification, especially with
-newer Python releases. The Warewulf setup helper currently depends on `crypt`,
-which is unavailable in Python 3.13+; it needs a separately supported setup
-runtime. Warewulf client commands do not have that restriction.
+newer Python releases. Warewulf setup uses the `bcrypt` package, included in
+HPC Pilot's dependencies, and supports Python 3.13+ without the removed `crypt`
+module. Existing environments need updated setup code and this dependency:
+
+```bash
+sudo "$(command -v uv)" pip install \
+  --python /opt/hpc-pilot/spack-api/bin/python 'bcrypt>=4.0'
+```
+
+If setup still reports `No module named 'crypt'`, it is importing older code;
+follow [Updating installed code](#updating-installed-code).
 
 Spack itself uses the interpreter selected by `spack_python` in its server YAML.
 That interpreter must support the pinned Spack release and have Clingo available.
