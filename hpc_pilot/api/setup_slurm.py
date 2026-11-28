@@ -84,12 +84,22 @@ def jwt_configuration(text: str, key_path: Path) -> str:
     return text
 
 
-def scheduler_options(plugins: str, version: str = "auto") -> list[str]:
+def scheduler_options(
+    plugins: str,
+    version: str = "auto",
+    *,
+    accounting: bool = False,
+) -> list[str]:
     """Use versioned content plugins before 23.11, and slurmctld afterward."""
     if version != "auto" and not re.fullmatch(r"v\d+\.\d+\.\d+", version):
         raise ValueError("Invalid configured Slurm API version.")
     if "openapi/slurmctld" in plugins:
-        return ["-s", "slurmctld"] + ([] if version == "auto" else ["-d", version])
+        if accounting and "openapi/slurmdbd" not in plugins:
+            raise ValueError("The installed slurmrestd has no accounting API plugin.")
+        selected = "slurmctld,slurmdbd" if accounting else "slurmctld"
+        return ["-s", selected] + ([] if version == "auto" else ["-d", version])
+    if accounting:
+        raise ValueError("Legacy accounting plugins require site-specific setup.")
     versions = set(re.findall(r"openapi/(v\d+\.\d+\.\d+)\b", plugins))
     if not versions or (version != "auto" and version not in versions):
         raise ValueError("The installed slurmrestd has no matching scheduler API plugin.")
@@ -157,19 +167,33 @@ def ensure_daemon() -> str:
     return binary
 
 
-def verify(username: str, url: str, version: str, slurm_conf: Path) -> str:
+def verify(
+    username: str,
+    url: str,
+    version: str,
+    slurm_conf: Path,
+    *,
+    accounting: bool = False,
+) -> str:
     deadline = time.monotonic() + 30
     while True:
         try:
-            client = SlurmClient(url, user_token(username, str(slurm_conf)), username, timeout=3)
-            versions = client.versions()
-            if not versions or (version != "auto" and version not in versions):
-                raise SlurmAPIError("Configured scheduler API version is unavailable.")
-            client.api_version = versions[-1] if version == "auto" else version
+            client = SlurmClient(
+                url,
+                user_token(username, str(slurm_conf)),
+                username,
+                None if version == "auto" else version,
+                timeout=3,
+            )
+            selected = client.select_version()
             response = client.query("ping")
             if any(ping.get("pinged") == "DOWN" for ping in response.get("pings", [])):
                 raise SlurmAPIError("The REST service reports the controller is DOWN.")
-            return client.api_version
+            if accounting:
+                response = client.accounting_query("ping")
+                if any(ping.get("pinged") == "DOWN" for ping in response.get("pings", [])):
+                    raise SlurmAPIError("The REST service reports slurmdbd is DOWN.")
+            return selected
         except SlurmAPIError:
             if time.monotonic() >= deadline:
                 raise
@@ -187,6 +211,9 @@ def setup(
     conf = config.SLURM_CONF
     original = conf.read_text()
     current = slurm_settings(original)
+    accounting = settings["slurm"].getboolean("accounting", fallback=False)
+    if accounting and current.get("accountingstoragetype") != "accounting_storage/slurmdbd":
+        raise ValueError("Accounting API setup requires accounting_storage/slurmdbd.")
     port = config.setup_port(settings["slurm"]["url"])
     url = f"http://127.0.0.1:{port}"
     version = settings["slurm"].get("api_version", "auto").strip() or "auto"
@@ -262,7 +289,7 @@ def setup(
     if "rest_auth/jwt" not in authentication.stdout + authentication.stderr:
         raise ValueError("The installed slurmrestd has no JWT authentication plugin.")
     plugins = run([*probe, "-s", "list"])
-    options = scheduler_options(plugins.stdout + plugins.stderr, version)
+    options = scheduler_options(plugins.stdout + plugins.stderr, version, accounting=accounting)
     override = override_path or Path("/etc/systemd/system/slurmrestd.service.d/50-hpc-pilot.conf")
     if override.parent.is_symlink():
         raise ValueError("REST service override directory must not be a symlink.")
@@ -285,7 +312,7 @@ def setup(
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "enable", "slurmrestd"])
     run(["systemctl", "restart", "slurmrestd"])
-    selected = verify(client_user, url, version, conf)
+    selected = verify(client_user, url, version, conf, accounting=accounting)
     config.update_config(
         path,
         "slurm",

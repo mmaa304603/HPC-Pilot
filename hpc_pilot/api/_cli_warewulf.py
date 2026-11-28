@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import os
 from functools import partial
 from typing import Any
 
-from hpc_pilot.api import config
-from hpc_pilot.api.cli import CommandContext, connection_options, rest_connection, value
-from hpc_pilot.api.warewulf import WarewulfClient, read_credentials
+from hpc_pilot.api.cli import CommandContext, connection_options
+from hpc_pilot.api.clients import MissingCredentialsError, make_warewulf_client
+from hpc_pilot.api.warewulf import WarewulfClient
 
 
 def register(services: Any) -> None:
@@ -24,15 +23,11 @@ def register(services: Any) -> None:
 
 
 def run(args: argparse.Namespace, section: Any, context: CommandContext) -> Any:
-    url, timeout = rest_connection(args, section, "WAREWULF")
-    credentials_file = config.default_credentials_path("warewulf")
-    context.secret = os.environ.get("WAREWULF_API_PASSWORD", "")
-    if not context.secret and credentials_file.exists():
-        context.secret = read_credentials(credentials_file).get("WAREWULF_API_PASSWORD", "")
-    user = value(args, section, "user", "WAREWULF_API_USER")
-    if not user or not context.secret:
-        context.parser.error("Run setup_warewulf first, or provide Warewulf API credentials.")
-    client = WarewulfClient(url, user, context.secret, timeout)
+    try:
+        client = make_warewulf_client(section, overrides=vars(args))
+    except MissingCredentialsError as exc:
+        context.parser.error(str(exc))
+    context.secret = client.password
     return args.operation_handler(client, args)
 
 

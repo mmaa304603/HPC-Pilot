@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from hpc_pilot.api.cli import rest_connection
-from hpc_pilot.api.spack import SpackClient, access_token
+from hpc_pilot.api.clients import make_spack_client
 
 
 def register(services):
@@ -55,9 +54,8 @@ def register(services):
 
 
 def run(args, section, context):
-    url, timeout = rest_connection(args, section, "SPACK")
-    context.secret = access_token()
-    client = SpackClient(url, context.secret, timeout)
+    client = make_spack_client(section, overrides=vars(args))
+    context.secret = client.token
     operation = args.operation
     if operation == "concretize":
         result = client.concretize(

@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import os
-import pwd
 from functools import partial
 from typing import Any
 
-from hpc_pilot.api import config
-from hpc_pilot.api.cli import CommandContext, connection_options, rest_connection, value
-from hpc_pilot.api.slurm import SlurmAPIError, SlurmClient, user_token
+from hpc_pilot.api.cli import CommandContext, connection_options
+from hpc_pilot.api.clients import make_slurm_client
+from hpc_pilot.api.slurm import SlurmClient
 
 
 def register(services: Any) -> None:
@@ -21,26 +19,33 @@ def register(services: Any) -> None:
     commands.add_parser("versions", help="List scheduler API versions").set_defaults(
         operation_handler=_versions
     )
+    commands.add_parser("capabilities", help="Inspect the selected server API").set_defaults(
+        operation_handler=lambda client, args: client.capabilities()
+    )
     commands.add_parser("ping", help="Query controller availability").set_defaults(
         operation_handler=partial(_query, resource="ping")
     )
-    for resource in ("nodes", "jobs", "partitions"):
+    for resource in ("nodes", "jobs", "partitions", "reservations"):
         command = commands.add_parser(resource, help=f"List or inspect {resource}")
         command.add_argument("identifier", nargs="?")
         command.set_defaults(operation_handler=partial(_query, resource=resource))
+    for resource in ("diag", "shares", "conf"):
+        commands.add_parser(resource).set_defaults(
+            operation_handler=partial(_query, resource=resource)
+        )
+    accounting = commands.add_parser("accounting", help="Read native Slurm accounting data")
+    accounting.add_argument(
+        "resource",
+        choices=("ping", "jobs", "accounts", "associations", "qos", "users", "clusters", "tres"),
+    )
+    accounting.add_argument("identifier", nargs="?")
+    accounting.set_defaults(operation_handler=_accounting)
     parser.set_defaults(handler=run)
 
 
 def run(args: argparse.Namespace, section: Any, context: CommandContext) -> dict[str, Any]:
-    url, timeout = rest_connection(args, section, "SLURM")
-    user = value(args, section, "user", "SLURM_USER") or pwd.getpwuid(os.geteuid()).pw_name
-    context.secret = os.environ.get("SLURM_JWT", "")
-    if not context.secret:
-        context.secret = user_token(user, str(config.SLURM_CONF))
-    version = value(args, section, "api_version", "SLURM_API_VERSION")
-    client = SlurmClient(
-        url, context.secret, user, None if version in ("", "auto") else version, timeout
-    )
+    client = make_slurm_client(section, overrides=vars(args))
+    context.secret = client.token
     return args.operation_handler(client, args)
 
 
@@ -49,9 +54,8 @@ def _versions(client: SlurmClient, args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _query(client: SlurmClient, args: argparse.Namespace, *, resource: str) -> dict[str, Any]:
-    if not client.api_version:
-        versions = client.versions()
-        if not versions:
-            raise SlurmAPIError("The server exposes no scheduler API versions.")
-        client.api_version = versions[-1]
     return client.query(resource, getattr(args, "identifier", None))
+
+
+def _accounting(client: SlurmClient, args: argparse.Namespace) -> dict[str, Any]:
+    return client.accounting_query(args.resource, args.identifier)

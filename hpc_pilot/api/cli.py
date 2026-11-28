@@ -5,10 +5,8 @@ from __future__ import annotations
 import argparse
 import configparser
 import json
-import os
 import sys
 from dataclasses import dataclass, field
-from typing import Any
 
 from hpc_pilot.api import config
 from hpc_pilot.api.slurm import SlurmAPIError
@@ -30,19 +28,6 @@ def connection_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--user", help="Override the configured service user")
     parser.add_argument("--timeout", type=float, help="Override the request timeout")
-
-
-def value(args: argparse.Namespace, section: Any, name: str, env: str = "") -> str:
-    """Resolve a setting in CLI > environment > INI/default order."""
-    selected = getattr(args, name, None)
-    if selected is not None:
-        return str(selected)
-    return os.environ.get(env) or section.get(name, "").strip()
-
-
-def rest_connection(args: argparse.Namespace, section: Any, prefix: str) -> tuple[str, float]:
-    url = value(args, section, "url", f"{prefix}_REST_URL")
-    return config.service_url(url), float(value(args, section, "timeout"))
 
 
 def main(argv: list[str] | None = None) -> int:

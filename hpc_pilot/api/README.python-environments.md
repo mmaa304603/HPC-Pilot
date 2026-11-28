@@ -197,25 +197,53 @@ After setup creates the account, check imports from outside the checkout:
 
 ## Updating installed code
 
-Editing the checkout does not update the installed service. From the repository
-root, install the new code and restart:
+Editing the checkout does not update a non-editable installation. This affects
+client commands for all three services as well as the Spack daemon. A CLI error
+such as `invalid choice: 'capabilities'` or `invalid choice: 'diag'` means the
+loaded CLI does not recognize that command; it occurs before contacting Slurm.
+
+From outside the checkout, inspect the active interpreter, imported CLI module,
+and available commands:
+
+```bash
+(cd / && python -c 'import sys; import hpc_pilot.api._cli_slurm as cli; print(sys.executable); print(cli.__file__)')
+(cd / && python -m hpc_pilot.api slurm --help)
+```
+
+A path under `site-packages` identifies the installed copy. Commands run inside
+the checkout can import local source even with the same virtualenv active, so a
+successful checkout test does not establish that the installed copy is current.
+
+From the updated HPC Pilot repository root, reinstall into the environment that
+the diagnostic command identified. For the root-owned example environment:
 
 ```bash
 sudo "$(command -v uv)" pip install \
   --python /opt/hpc-pilot/spack-api/bin/python \
   --reinstall-package hpc-pilot '.[spack-api]'
-sudo systemctl restart hpc-pilot-spack-api
 ```
 
-If setup or unit generation changed, also rerun setup with the installed server
-configuration as described in the server guide. Running `python -m ...` inside
-the checkout can import local source even with the installed environment active.
-To check the installed package rather than the checkout:
+Verify from outside the checkout using that exact interpreter:
 
 ```bash
 (cd / && /opt/hpc-pilot/spack-api/bin/python \
-  -c 'import hpc_pilot; print(hpc_pilot.__file__)')
+  -m hpc_pilot.api slurm --help)
 ```
+
+The updated help includes `capabilities`, `diag`, and `accounting`. Client commands
+load the new code on their next invocation; fixing an outdated CLI does not require
+rerunning Slurm setup or restarting `slurmctld` or `slurmrestd`.
+
+To load updated Spack server code into an already running gateway, restart it at
+the appropriate maintenance time:
+
+```bash
+sudo systemctl restart hpc-pilot-spack-api
+```
+
+If setup or unit generation changed and you want to apply those changes, also
+rerun setup with the installed server configuration as described in the server
+guide. This is separate from refreshing the client installation.
 
 ## Inspecting and removing old environments
 

@@ -83,7 +83,7 @@ def config_path(value: str | Path | None = None, *, home: Path | None = None) ->
 
 
 def _defaults() -> configparser.ConfigParser:
-    result = configparser.ConfigParser(interpolation=None)
+    result = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#",))
     result.read_string(Path(__file__).with_name("config.example.ini").read_text())
     return result
 
@@ -95,7 +95,7 @@ def load_config(
     result = _defaults()
     selected = config_path(path, home=home)
     if selected.exists():
-        supplied = configparser.ConfigParser(interpolation=None)
+        supplied = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#",))
         with selected.open() as stream:
             supplied.read_file(stream)
         if supplied.defaults():
