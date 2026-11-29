@@ -31,14 +31,21 @@ _VALUE_SECRET_RE = re.compile(
 
 
 def _redact(args: dict[str, Any]) -> dict[str, Any]:
+    def clean(value: Any) -> Any:
+        if isinstance(value, dict):
+            return _redact(value)
+        if isinstance(value, (list, tuple)):
+            return [clean(item) for item in value]
+        if isinstance(value, str):
+            return _VALUE_SECRET_RE.sub("***", value)
+        return value
+
     result: dict[str, Any] = {}
     for k, v in args.items():
         if _SECRET_RE.search(k):
             result[k] = "***"
-        elif isinstance(v, str):
-            result[k] = _VALUE_SECRET_RE.sub("***", v)
         else:
-            result[k] = v
+            result[k] = clean(v)
     return result
 
 

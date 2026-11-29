@@ -174,7 +174,7 @@ def tui_command(args: argparse.Namespace) -> int:
 
         nodes_raw = invoke(
             "hpc_slurm_node_status",
-            {"node": "", "json": False},
+            {"node": "", "cluster": cluster},
             role=get_role(),
             actor=_get_actor(),
         )
@@ -185,7 +185,7 @@ def tui_command(args: argparse.Namespace) -> int:
         if health_result:
             overall = health_result.get("overall", "unknown")
             color = (
-                "green" if overall == "healthy" else "yellow" if overall == "degraded" else "red"
+                "green" if overall == "reachable" else "yellow" if overall == "degraded" else "red"
             )
             comps = health_result.get("components", {})
             issues = health_result.get("issues", [])
@@ -197,14 +197,14 @@ def tui_command(args: argparse.Namespace) -> int:
                 status = info.get("status", "?")
                 sc = (
                     "green"
-                    if status in ("healthy",)
+                    if status in ("reachable",)
                     else "yellow" if status in ("degraded", "checking") else "red"
                 )
                 summary.add_row(name, Text(status, style=sc))
 
             health_panel = Panel(
                 summary,
-                title=Text(f"Health: {overall}", style=color),
+                title=Text(f"API access: {overall}", style=color),
                 border_style=color,
             )
             body.add_row(health_panel)

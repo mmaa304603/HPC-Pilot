@@ -9,112 +9,94 @@
 ╚═╝  ╚═╝╚═╝      ╚═════╝     ╚═╝     ╚═╝╚══════╝ ╚═════╝    ╚═╝
 ```
 
-HPC Pilot is an AI agent for HPC clusters built on **Hermes Agent**. It wraps
-Slurm, Warewulf, Ansible, and Spack with an AI chat interface, Telegram/Discord
-bots, plus direct CLI commands with safety gates (dry-run by default, RBAC,
-audit log).
+HPC Pilot is an AI agent for HPC clusters built on **Hermes Agent**. It brings
+Slurm, Warewulf, Spack, and Ansible into an AI chat interface, Telegram/Discord
+bots, and direct CLI commands, with role checks, mutation previews, and auditing.
+The model provider is configured through Hermes Agent.
 
-The agent engine is model-agnostic — use Anthropic Claude, OpenAI GPT, Google
-Gemini, DeepSeek, or any provider Hermes Agent supports.
+Slurm, Warewulf, and Spack tools use the clients in `hpc_pilot/api/`. Slurm and
+Warewulf use their native REST services; Spack uses this project's gateway.
+Other subsystems, including Ansible, retain their existing execution paths.
 
 ---
 
 ## Installation
 
-HPC Pilot is not published to PyPI. Install from source:
+Install from the repository using Python 3.11+:
 
 ```bash
-# Clone and install
 git clone https://github.com/Artlands/HPC-Pilot.git
-cd hpc-pilot
-pip install .
+cd HPC-Pilot
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
 
-# With Telegram and Discord gateway support
-pip install ".[gateway]"
+# Optional: Telegram and Discord support
+python -m pip install -e '.[gateway]'
 
-# With development dependencies
-pip install -e ".[dev,gateway]"
+# Optional: development and API tests
+python -m pip install -e '.[dev,spack-api]' httpx
 ```
 
 ### Prerequisites
 
 | Component | Required for |
-|-----------|-------------|
-| Python 3.11+ | Always |
-| Slurm (`scontrol`, `squeue`, `sacctmgr`) | Slurm commands |
-| Warewulf 4.x (`wwctl`) | Warewulf commands |
-| Spack (`spack`) | Spack commands |
+| --- | --- |
+| Python 3.11+ | HPC Pilot |
+| Configured model provider in Hermes Agent | AI chat and gateways |
+| Slurm REST service with JWT authentication | Slurm tools |
+| Warewulf REST service and API account | Warewulf tools |
+| HPC-Pilot Spack gateway and bearer token | Spack tools |
 | Ansible (`ansible-playbook`) | Ansible commands |
-| API key for your model provider | AI chat / gateway (default: Anthropic) |
+
+Service installation is covered in the [API guide](hpc_pilot/api/README.md).
+Client machines do not need Warewulf or Spack installed. Local Slurm JWT issuance
+uses `scontrol token`; remote clients need provisioned credentials.
 
 ---
 
 ## Quick Start
 
-```bash
-# 1. Create the config directory and default config.yaml
-hpc-pilot setup
+Run from the repository root:
 
-# 2. Install the Hermes Agent plugin
+```bash
+# 1. Create application defaults and register the Hermes plugin.
+hpc-pilot setup
 hpc-pilot setup-hermes
 
-# 3. Set your API key (or skip if using a local model)
-echo 'ANTHROPIC_API_KEY=sk-ant-...' >> ~/.hpc-pilot/.env
-
-# 4. Start the AI chat
-hpc-pilot chat
-
-# 5. Ask anything
-You: How many nodes are available?
-You: Show me running jobs for user alice
-You: Drain node gpu01 for maintenance (dry-run first, then confirm)
+# 2. Create your API configuration (you may choose another location).
+cp -n hpc_pilot/api/api.example.yaml hpc_pilot/api/api.yaml
+# Edit the copied YAML for your site before selecting it.
+python -m hpc_pilot.api config use ./hpc_pilot/api/api.yaml
+python -m hpc_pilot.api config validate
 ```
 
-> **First time?** Run `hpc-pilot setup` to create the config directory, then
-> `hpc-pilot setup-hermes` to symlink the HPC-Pilot tool plugin into Hermes
-> Agent so the AI model can call Slurm, Warewulf, Spack, and Ansible commands.
+Prepare the services and credentials using the [API setup guide](hpc_pilot/api/README.md).
+If you already have a configured API YAML, select it with `config use PATH`.
+Then configure your model provider through Hermes and add its credentials to
+`~/.hpc-pilot/.env` (for example, `ANTHROPIC_API_KEY=...`).
+
+```bash
+# 3. Check API access, then start chat.
+hpc-pilot health
+hpc-pilot chat
+```
+
+Try “Ping the Slurm controllers” or “Which overlays are assigned to cpu01?”
+A valid YAML confirms configuration syntax and client options; `health` checks
+API access. Neither establishes that every service feature is available.
 
 ### Using a different provider
 
-```bash
-# OpenAI
-echo 'OPENAI_API_KEY=sk-...' >> ~/.hpc-pilot/.env
-hpc-pilot chat -m gpt-4o
-
-# Gemini
-echo 'GEMINI_API_KEY=...' >> ~/.hpc-pilot/.env
-hpc-pilot chat -m gemini-2.0-flash
-
-# DeepSeek / OpenRouter / any OpenAI-compatible provider
-echo 'DEEPSEEK_API_KEY=...' >> ~/.hpc-pilot/.env
-hpc-pilot chat -m deepseek-chat
-
-### Local model (OpenAI-compatible endpoint)
-
-For a self-hosted model (e.g., vLLM, oLLM, LM Studio, SGLang):
+Choose a model available in your Hermes configuration:
 
 ```bash
-# 1. Add the provider to Hermes config
-hpc-pilot config set providers.local.name "Local"
-hpc-pilot config set providers.local.base_url "http://127.0.0.1:8000/v1"
-hpc-pilot config set providers.local.api_key "not-needed"
-hpc-pilot config set providers.local.api_mode "chat_completions"
-hpc-pilot config set providers.local.default_model "local-deepseek-v4-flash"
-
-# 2. Start the AI chat with your local model
-hpc-pilot chat -m local-deepseek-v4-flash
-
-# Or set it as the default model
-echo 'HPC_PILOT_MODEL=local-deepseek-v4-flash' >> ~/.hpc-pilot/.env
+hpc-pilot chat -m YOUR_MODEL
 ```
 
-> Local models must serve an **OpenAI-compatible `/v1/chat/completions` endpoint**.
-> Hermes discovers available models from the endpoint's `/v1/models` list.
-
-Set the default model in `~/.hpc-pilot/.env`:
-```bash
-HPC_PILOT_MODEL=claude-sonnet-4-6
-```
+For a local model, configure its provider and endpoint through Hermes first.
+`hpc-pilot config set/get/show` forwards to Hermes configuration. Set
+`HPC_PILOT_MODEL` in `~/.hpc-pilot/.env` to choose HPC Pilot's default model.
 
 ---
 
@@ -123,162 +105,155 @@ HPC_PILOT_MODEL=claude-sonnet-4-6
 ### AI agent
 
 ```bash
-hpc-pilot chat                    # interactive multi-turn chat
-hpc-pilot chat -q "Show health"  # single query, non-interactive
-hpc-pilot chat -m gpt-4o         # specify model
-hpc-pilot shell --role admin      # chat with explicit RBAC role
-hpc-pilot gateway --start         # start Telegram + Discord bots
-hpc-pilot gateway --status        # show which platforms are configured
-hpc-pilot gateway --setup         # print setup instructions
+hpc-pilot chat                          # interactive chat
+hpc-pilot chat -q "Ping Slurm"           # single query
+hpc-pilot chat -m YOUR_MODEL            # configured Hermes model
+hpc-pilot shell --role admin            # interactive chat with an explicit role
+hpc-pilot gateway --setup               # gateway setup instructions
+hpc-pilot gateway --status              # gateway configuration status
+hpc-pilot gateway --start               # start configured bots
 ```
 
-### Direct cluster commands (no API key needed)
+### Direct cluster commands
+
+These commands need service credentials, but no model-provider API key:
 
 ```bash
-hpc-pilot health                            # cluster health check
-hpc-pilot nodes [NODE]                      # Slurm node status
-hpc-pilot queue [--user U] [--partition P]  # job queue
-hpc-pilot qos NAME [--max-wall-min N]       # QOS (dry-run by default)
-hpc-pilot qos NAME --apply [--yes]          # apply QOS change
-hpc-pilot warewulf                          # Warewulf node list
-hpc-pilot spack list|find ENV|compilers     # Spack queries
-hpc-pilot ansible PLAYBOOK [--apply]        # Ansible playbook
-hpc-pilot setup                            # create ~/.hpc-pilot/ and default config
-hpc-pilot setup-hermes                     # install Hermes Agent plugin
-hpc-pilot self-evolve [args]                # generate a new tool locally
-hpc-pilot self-evolve-create-pr [args]      # push an evolved tool and open PR
-hpc-pilot version                           # version info
+hpc-pilot health
+hpc-pilot slurm ping
+hpc-pilot slurm nodes --json
+hpc-pilot slurm jobs --json
+hpc-pilot slurm jobs 12345
+hpc-pilot slurm partitions
+hpc-pilot slurm diag
+hpc-pilot warewulf --json
+hpc-pilot spack profiles
+hpc-pilot spack packages --profile generic-gcc
+hpc-pilot ansible PLAYBOOK               # preview by default
+hpc-pilot version
 ```
+
+Use a Spack profile returned by your gateway. Use `--cluster NAME` to select a
+configured cluster and `--help` for each command's options. Slurm reads are now
+grouped under `hpc-pilot slurm`; the former top-level `nodes` and `queue` commands
+are replaced by `slurm nodes` and `slurm jobs`.
+
+`hpc-pilot` routes service calls through application RBAC and auditing.
+`hpc-pilot-api` (also `python -m hpc_pilot.api`) is the lower-level client for
+setup and diagnostics. Both share clients and authentication; the lower-level
+interface relies on service authorization and does not use application RBAC.
+
+### Service coverage
+
+| Service | Current agent tools cover |
+| --- | --- |
+| Slurm | Controller ping, nodes, jobs, partitions, reservations, diagnostics, shares/configuration, accounting reads; node/job updates, submission, cancellation |
+| Warewulf | Nodes, profiles, images, overlays, assigned overlays and text files; node/profile creation and updates, image import/build, overlay file writes and builds |
+| Spack | Profiles, compilers, packages, providers, installations, modules; asynchronous concretization, results, operation status and cancellation |
+
+Availability depends on the deployed API. Slurm accounting requires separate
+`slurmdb` endpoints. A Warewulf overlay build targets a **node's assigned overlays**.
+A Spack profile is an approved solver configuration, not a named environment;
+concretization resolves dependencies without installing packages.
+See the [API guide](hpc_pilot/api/README.md) for contracts and setup.
+
+CLI-only features such as Warewulf power control and image shell commands, Spack
+installation/environment management, and Slurm daemon control are outside the
+current service tools. Composite tools and service runbooks that depend on the
+old CLI contracts remain disabled pending workflow updates. Historical code is
+preserved in [tools_legacy/](tools_legacy/README.md).
 
 ---
 
 ## AI chat example
 
+```text
+You: Which overlays are assigned to cpu01?
+
+Agent: [→ hpc_warewulf_node_overlays(node="cpu01")]
+       Reports the assignments returned by Warewulf.
+
+You: Preview rebuilding those overlays.
+
+Agent: [→ hpc_warewulf_overlay_build(node="cpu01", dry_run=true)]
+       Shows the intended build; no request is sent.
+
+You: Apply the build.
+
+Agent: [→ hpc_warewulf_overlay_build(node="cpu01", dry_run=false)]
+       Reports the API response or error.
 ```
-You: Show me the cluster health
 
-Agent: [→ hpc_cluster_health_check]
-I checked your cluster. Here's the summary:
-
-| Component  | Status   | Notes                        |
-|------------|----------|------------------------------|
-| Slurm      | healthy  | 48 nodes, 2 DOWN (gpu03,04) |
-| Warewulf   | healthy  | 48 nodes registered          |
-| Spack      | healthy  |                              |
-| Ansible    | healthy  |                              |
-
-2 nodes are DOWN: gpu03, gpu04. Run `hpc-pilot nodes gpu03` for details.
-
-You: Drain gpu03 for hardware inspection
-
-Agent: [→ hpc_slurm_node_status]  [→ hpc_slurm_node_state]
-DRY-RUN: scontrol update node=gpu03 state=drain reason=hardware-inspection
-
-This will prevent new jobs from scheduling on gpu03. Currently 3 jobs are
-running; they will finish before the node is fully drained.
-
-Shall I apply this change? (I'll set dry_run=false if you confirm.)
-
-You: Yes, go ahead
-
-Agent: [→ hpc_slurm_node_state]
-Done. gpu03 is now DRAINING.
-```
+Applying this build requires an admin role and authorized Warewulf credentials.
 
 ---
 
 ## Gateway (Telegram + Discord)
 
-```bash
-# ~/.hpc-pilot/.env
-ANTHROPIC_API_KEY=sk-ant-...
-TELEGRAM_BOT_TOKEN=123456:ABC...    # from @BotFather
-DISCORD_BOT_TOKEN=MTE...            # from Discord Developer Portal
-HPC_PILOT_ROLE=admin
+Add the platform tokens alongside model credentials in `~/.hpc-pilot/.env`:
 
+```bash
+TELEGRAM_BOT_TOKEN=your-telegram-token
+DISCORD_BOT_TOKEN=your-discord-token
+```
+
+```bash
+hpc-pilot gateway --setup
 hpc-pilot gateway --start
 ```
 
-Users can DM the Telegram bot or mention the Discord bot (`@HPC-Pilot`) to
-get the same AI interface.  Each user gets an isolated conversation session.
+The gateway process needs access to the selected API YAML and private
+credentials. Check the effective role in the audit log when deploying a gateway.
 
 ---
 
 ## Hermes Agent Plugin
 
-HPC-Pilot registers its cluster management tools as a Hermes Agent plugin.
-This is what makes them available to the AI model during chat.
-
-The plugin lives in the repo at `hpc_pilot/hermes_plugin/` and is installed
-to `~/.hermes/plugins/hpc-pilot/` via:
+The plugin in `hpc_pilot/hermes_plugin/` makes HPC tools available to the model:
 
 ```bash
-hpc-pilot setup         # create ~/.hpc-pilot/ and default config
-hpc-pilot setup-hermes  # symlink the plugin to ~/.hermes/plugins/hpc-pilot/
+hpc-pilot setup-hermes
 ```
 
-Both symlink and the Hermes plugin directory are created automatically.
-Run `hpc-pilot setup-hermes` again after `git pull` to refresh.
+This creates the plugin symlink under `~/.hermes/plugins/hpc-pilot`. Run it again
+when changing installation locations or Python environments, then restart chat.
 
 ### How it works
 
-1. Hermes Agent loads the `hpc-pilot` plugin at startup
-2. The plugin registers 112 tools (`hpc_slurm_*`, `hpc_warewulf_*`, etc.)
-   as a Hermes toolset named `"hpc"`
-3. Each tool call flows through: Hermes dispatch → RBAC check →
-   audit logging → tool execution
-4. Tool availability checks are mapped to subsystem probes
-   (`check_slurm_available`, etc.)
+1. Hermes loads the plugin and its operation-specific tool schemas.
+2. The model selects a tool and supplies arguments.
+3. The dispatcher checks the caller's role and records the invocation.
+4. Service tools call Python API clients and return JSON results or errors.
+
+The model receives tool results, not credentials. Service operations use HTTP;
+local Slurm authentication may run `scontrol token` before the request. A failed
+API request does not fall back to CLI execution.
 
 ---
 
 ## Self-Evolve
 
-HPC-Pilot can **generate new tools on-demand** when it encounters an operation
-no existing tool handles:
-
-```
-You: We need to check InfiniBand partition keys on compute nodes.
-
-Agent: No existing tool handles this. I can evolve a new one.
-       Shall I generate hpc_network_ib_list_partitions?
-
-       hpc_self_evolve(tool_name="hpc_network_ib_list_partitions", ...)
-       → generates tool code + tests + patches registration
-       → runs pytest (all pass)
-       → asks: "Create a PR to contribute this upstream?"
-
-       hpc_self_evolve_create_pr(...)   # optional — push + PR
-```
-
-| Step | Tool | What it does |
-|------|------|-------------|
-| Generate | `hpc_self_evolve` | Creates tool `.py`, test `.py`, patches `__init__.py`, `agent.py`, `dispatch.py`, `rbac.py`, runs `pytest` |
-| PR (optional) | `hpc_self_evolve_create_pr` | Commits, pushes to new branch, opens GitHub PR via API |
-
-Generated tools land in `hpc_pilot/tools/evolved/`, keeping them cleanly
-separated from hand-written tools. Requires `GITHUB_TOKEN` for PR creation.
+The existing self-evolve subsystem generates tool candidates and tests for
+review. Candidates are staged before promotion into the live registry; optional
+PR creation requires GitHub credentials. See
+[hpc_pilot/tools/evolve.py](hpc_pilot/tools/evolve.py).
+Generated tools still need review against the current API contracts.
 
 ---
 
 ## Safety model
 
-Mutating commands are **dry-run by default** — the agent previews the command
-before executing.
+Service mutations default to `dry_run=True`: the tool describes the intended
+operation without reading credentials or sending HTTP requests. Apply explicitly
+with `dry_run=False` after reviewing it. Read tools always perform their reads.
 
-```
-You: Change gpu QOS to 2-day wall time
-Agent: DRY-RUN: sacctmgr --immediate modify qos gpu set MaxWall=2880
-       Shall I apply this? ...
-```
+A preview does not verify target existence, server permissions, or payload
+acceptance. Slurm and Warewulf use native request bodies; the deployed API schema
+determines valid fields. Requests are not automatically retried. After an
+interrupted write, inspect server state before deciding to retry.
 
-Approval flow:
-| Mode | Behaviour |
-|------|-----------|
-| Default | prints DRY-RUN command, stops |
-| `--apply` (CLI) | prompts `[y/N]` |
-| `--apply --yes` | skips prompt (for scripts) |
-| Agent confirms | sets `dry_run=false` only after user says yes |
+Use the central dispatcher for application role checks and auditing. Calling a
+Python client or tool function directly bypasses those dispatcher checks.
 
 ---
 
@@ -286,106 +261,158 @@ Approval flow:
 
 ```bash
 export HPC_PILOT_ROLE=admin   # viewer | operator | admin | superadmin
-# or
-echo '{"role": "operator"}' > ~/.hpc-pilot/auth.json
+# Or select the role for one interactive session:
+hpc-pilot shell --role admin
 ```
 
-| Role | Allowed tools |
-|------|---------------|
-| `viewer` | node status, queue, health, Spack queries, Warewulf images |
-| `operator` | viewer + node drain/resume, job hold/cancel (own jobs only) |
-| `admin` | operator + QOS modify, Ansible playbooks, Warewulf bootstrap |
-| `superadmin` | admin + Slurm reconfig, accounting schema, infrastructure |
+For the three API-backed services, higher roles inherit lower-role permissions:
+
+| Role | Allowed operations |
+| --- | --- |
+| `viewer` | Service reads |
+| `operator` | Reads plus Spack concretization and cancellation |
+| `admin` | Above plus Slurm and Warewulf mutations |
+| `superadmin` | Above; other tools retain their own minimum roles |
+
+The default is viewer. [rbac.py](hpc_pilot/rbac.py) defines roles; each tool's
+decorator declares its minimum. Roles do not grant Unix root or additional
+service permissions. Requests use the configured service identity, not a separate
+Slurm/Warewulf/Spack identity for each chat user.
 
 ---
 
 ## Audit log
 
-Every tool invocation is appended to `~/.hpc-pilot/logs/audit.jsonl`:
+Dispatcher calls are recorded in `~/.hpc-pilot/logs/audit.jsonl`, including actor,
+role, tool, arguments, duration, and outcome. Recognized secrets are redacted.
 
-```json
-{"ts": 1750000000.0, "actor": "cli", "role": "admin", "tool": "hpc_slurm_qos_modify",
- "args": {"name": "gpu", "max_wall_min": 2880, "dry_run": false},
- "returncode": 0, "duration_ms": 43}
+```bash
+tail -n 20 "${HPC_PILOT_HOME:-$HOME/.hpc-pilot}/logs/audit.jsonl"
 ```
+
+`returncode` describes the invocation: `0` returned normally, `1` raised an error,
+`126` was denied by RBAC, and `429` was rate-limited. A health call can return `0`
+while reporting an unavailable service; inspect its result. A read may be logged
+with `dry_run: true` while still making HTTP requests.
 
 ---
 
 ## Configuration
 
-`~/.hpc-pilot/config.yaml` (auto-created on first run):
+| Configuration | Purpose |
+| --- | --- |
+| `~/.hpc-pilot/config.yaml` | Application preferences, gateway, audit/rate limits, non-API cluster settings |
+| `~/.hpc-pilot/.env` | Model/platform credentials and application environment settings |
+| Your selected `api.yaml` | Slurm, Warewulf, and Spack client connections and server setup policy |
+| Private API credential files | Service passwords and tokens |
 
-```yaml
-model:
-  default: claude-opus-4-7
+`hpc-pilot setup` creates application YAML from `DEFAULT_CONFIG` in
+[hpc_pilot/config.py](hpc_pilot/config.py) only if missing. API settings are not
+copied into it. `HPC_PILOT_HOME` relocates the application's runtime directory.
 
-clusters:
-  default:
-    slurm_bin_dir: /usr/bin
-    warewulf_bin_dir: /usr/bin
-    spack_root: /opt/spack
-    ansible_dir: /etc/hpc-pilot/ansible
-```
+Select your own API YAML once, then edit it in place:
 
-`~/.hpc-pilot/.env`:
 ```bash
-ANTHROPIC_API_KEY=sk-ant-...
-TELEGRAM_BOT_TOKEN=...
-DISCORD_BOT_TOKEN=...
-HPC_PILOT_ROLE=admin
-HPC_PILOT_MODEL=claude-sonnet-4-6
+python -m hpc_pilot.api config use /path/to/your/api.yaml
+python -m hpc_pilot.api config path
+python -m hpc_pilot.api config validate
 ```
+
+The saved selection contains only the path. CLI commands, agent tools, and sudo
+setup use the selected YAML; missing or invalid files fail without choosing a
+different configuration. See the [API guide](hpc_pilot/api/README.md#configuration-and-authentication)
+for authentication and server settings.
+
+| Change | What to do next |
+| --- | --- |
+| API client YAML | Validate, then call `hpc-pilot health`; the next tool call reads the changes |
+| API server policy | Rerun the relevant setup; Spack requires `--apply` |
+| Application settings | Restart running chat/gateway; `config reload` clears only its own process's caches |
+| Tool or Python code | Editable installs follow the checkout; restart running processes |
+| Installed package or dependencies | Reinstall into the environment actually used; restart affected processes |
+| Plugin installation location | Rerun `hpc-pilot setup-hermes`, then restart chat |
+
+Python source changes need no separate compilation step. See the
+[environment guide](hpc_pilot/api/README.python-environments.md#updating-installed-code)
+if a command still loads an older installed copy.
 
 ---
 
 ## Project structure
 
+```text
+HPC-Pilot/
+├── hpc_pilot/
+│   ├── cli.py              # CLI entry point
+│   ├── gateway.py          # Telegram + Discord gateway
+│   ├── agent.py            # Hermes Agent integration
+│   ├── hermes_plugin/      # Tool schemas and registration
+│   ├── tools/              # Active service wrappers and other tools
+│   ├── api/                # Native clients, setup, and Spack gateway
+│   │   ├── api.example.yaml # Shared API configuration template
+│   │   └── tests/          # Local API and tool tests (gitignored)
+│   ├── config.py           # Application configuration defaults
+│   ├── dispatch.py         # Role checks, auditing, and tool dispatch
+│   ├── rbac.py             # Role-based access control
+│   ├── audit.py            # File, syslog, and HTTP audit sinks
+│   ├── approvals.py        # Approval workflow
+│   ├── clusters.py         # Non-API cluster configuration
+│   ├── skills/             # Runbooks; service workflows deferred
+│   ├── playbooks/          # Ansible playbooks
+│   └── policy/             # Policy YAML files
+├── tools_legacy/           # Preserved CLI-based service tools
+└── readme_legacy.md        # Preserved original README
 ```
-hpc_pilot/
-├── cli.py              # CLI entry point + command handlers
-├── gateway.py          # Telegram + Discord gateway
-├── agent.py            # HpcAgent: delegates to Hermes Agent subprocess
-├── hermes_plugin/      # Hermes Agent plugin (tool schemas + registration)
-│   ├── plugin.yaml
-│   └── __init__.py
-├── tools/              # HPC tool functions (Slurm, Warewulf, Spack, Ansible, ...)
-├── dispatch.py         # Tool invocation: RBAC → audit → dispatch
-├── rbac.py             # Role-Based Access Control
-├── audit.py            # Audit logging (file, syslog, HTTP sinks)
-├── approvals.py        # Out-of-band approval workflow
-├── clusters.py         # Multi-cluster configuration
-├── skills/             # Runbook/skill system
-├── playbooks/          # Ansible drift-check playbooks
-└── policy/             # Policy YAML files
-```
+
+- [tools_legacy/](tools_legacy/README.md): unchanged snapshots of old service tools,
+  outside the runtime package. No fallback imports.
+- [readme_legacy.md](readme_legacy.md): previous project README.
+- [API readme_legacy.md](hpc_pilot/api/readme_legacy.md): previous API README.
+- [hpc_pilot/tools/](hpc_pilot/tools/): active service wrappers and other tools.
+- [hpc_pilot/api/](hpc_pilot/api/README.md): native clients, service setup, Spack gateway.
 
 ---
 
 ## Development
 
 ```bash
-pip install -e ".[dev,gateway]"
-pytest tests/
+python -m pip install -e '.[dev,spack-api]' httpx
+python -m pytest hpc_pilot/api/tests -q
 ```
 
-Tests mock the Hermes subprocess and the underlying system binaries so no
-real API keys or cluster access are needed.
+API client, gateway, and agent-tool tests use mocks and local HTTP servers.
+`hpc_pilot/api/tests/` remains gitignored, so these local tests are not included in
+a normal commit. Older tests under `tests/` include retired CLI contracts and
+are not the acceptance suite for the API prototype.
 
 ---
 
 ## Architecture
 
+```text
+┌───────────────────┐       ┌──────────────────────────┐
+│ HPC-Pilot         │       │ Hermes Agent             │
+│ Chat / Gateway    │──────▶│ Model provider + plugin  │
+└───────────────────┘       └────────────┬─────────────┘
+                                        │ tool calls
+┌───────────────────┐                   ▼
+│ Direct CLI        │──────▶┌──────────────────────────┐
+└───────────────────┘       │ Dispatcher               │
+                            │ RBAC · Preview · Audit   │
+                            └────────────┬─────────────┘
+                                         ▼
+                            ┌──────────────────────────┐
+                            │ Service tools            │
+                            │ Python API clients       │
+                            └────────────┬─────────────┘
+                                         │ HTTP
+                 ┌───────────────────────┼───────────────────┐
+                 ▼                       ▼                   ▼
+         ┌──────────────┐      ┌────────────────┐   ┌────────────────┐
+         │ Slurm REST   │      │ Warewulf REST  │   │ Spack gateway  │
+         │ slurmrestd   │      │ Native service │   │ Runs Spack     │
+         └──────────────┘      └────────────────┘   └────────────────┘
 ```
-┌──────────────┐     ┌──────────────────────────────┐
-│  hpc-pilot   │     │      Hermes Agent             │
-│  CLI/Gateway │────▶│  (model-agnostic runtime)     │
-│  /Web UI     │     │                              │
-└──────────────┘     │  ┌─────────────────────────┐  │
-                     │  │  hpc-pilot plugin        │  │
-                     │  │  112 HPC tools          │  │
-                     │  │  RBAC → Audit → Dispatch │  │
-                     │  └─────────────────────────┘  │
-                     │                              │
-                     │  Claude · GPT · Gemini · ...  │
-                     └──────────────────────────────┘
-```
+
+This diagram shows the migrated service path. Other subsystems, including
+Ansible, retain their existing execution paths.

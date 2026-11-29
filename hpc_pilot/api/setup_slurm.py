@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import configparser
 import os
 import pwd
 import re
@@ -201,17 +200,18 @@ def verify(
 
 
 def setup(
-    settings: configparser.ConfigParser,
+    settings: dict,
     path: Path,
     client_user: str,
     *,
     override_path: Path | None = None,
+    cluster: str | None = None,
 ) -> None:
     owner = pwd.getpwnam(client_user)
     conf = config.SLURM_CONF
     original = conf.read_text()
     current = slurm_settings(original)
-    accounting = settings["slurm"].getboolean("accounting", fallback=False)
+    accounting = settings["slurm"].get("accounting", False)
     if accounting and current.get("accountingstoragetype") != "accounting_storage/slurmdbd":
         raise ValueError("Accounting API setup requires accounting_storage/slurmdbd.")
     port = config.setup_port(settings["slurm"]["url"])
@@ -323,6 +323,7 @@ def setup(
         },
         uid=owner.pw_uid,
         gid=owner.pw_gid,
+        cluster=cluster,
     )
     print(f"Verified authenticated Slurm ping ({selected}); persistent localhost service enabled.")
     print(f"Client settings: {path}")
@@ -331,20 +332,19 @@ def setup(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", help="Override the shared API settings file")
+    parser.add_argument("--cluster", help="Named cluster in the API YAML")
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
         parser.error("Run with sudo: sudo /usr/bin/python3 -m hpc_pilot.api.setup_slurm")
     try:
-        settings, path, username = config.setup_configuration(args.config)
-        setup(settings, path, username)
+        settings, path, username = config.setup_configuration(cluster=args.cluster)
+        setup(settings, path, username, cluster=args.cluster)
         return 0
     except (
         OSError,
         ValueError,
         KeyError,
         SlurmAPIError,
-        configparser.Error,
         subprocess.SubprocessError,
     ) as exc:
         print(f"Slurm setup failed: {exc}", file=sys.stderr)

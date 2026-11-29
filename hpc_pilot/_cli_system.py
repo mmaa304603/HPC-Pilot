@@ -23,8 +23,7 @@ def warewulf_command(args: argparse.Namespace) -> int:
     result, code = _invoke_cli("hpc_warewulf_node_status", {}, get_role(), _get_actor(), cli_args=args)
     if result is not None:
         if getattr(args, "json", False):
-            from hpc_pilot.tools.warewulf import parse_warewulf_nodes
-            print(json.dumps(parse_warewulf_nodes(result), indent=2))
+            print(json.dumps(json.loads(result), indent=2))
         else:
             print(result)
     return code
@@ -34,22 +33,11 @@ def spack_command(args: argparse.Namespace) -> int:
     ensure_home()
     role = get_role()
     actor = _get_actor()
-    action: str = getattr(args, "action", "list") or "list"
-    emit_json: bool = getattr(args, "json", False)
-
-    if action == "find":
-        result, code = _invoke_cli("hpc_spack_find", {"env": args.env}, role, actor, cli_args=args)
-    elif action == "compilers":
-        result, code = _invoke_cli("hpc_spack_compilers", {}, role, actor, cli_args=args)
-    else:
-        result, code = _invoke_cli("hpc_spack_env_list", {}, role, actor, cli_args=args)
-
+    action = getattr(args, "action", None) or "profiles"
+    tool_args = {} if action == "profiles" else {"profile_id": args.profile}
+    result, code = _invoke_cli(f"hpc_spack_{action}", tool_args, role, actor, cli_args=args)
     if result is not None:
-        if emit_json and action not in ("find", "compilers"):
-            from hpc_pilot.tools.spack import parse_spack_envs
-            print(json.dumps(parse_spack_envs(result), indent=2))
-        else:
-            print(result)
+        print(json.dumps(json.loads(result), indent=2) if getattr(args, "json", False) else result)
     return code
 
 

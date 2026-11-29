@@ -76,6 +76,7 @@ def hpc_job_logs(run_id: str, tail: int = 200) -> str:
 
 @hpc_tool(
     name="hpc_slurm_job_step_metrics",
+    enabled=False,  # Pending API migration; no CLI fallback.
     role=Role.VIEWER,
     schema={
         "name": "hpc_slurm_job_step_metrics",
@@ -150,6 +151,7 @@ def hpc_slurm_job_step_metrics(
 
 @hpc_tool(
     name="hpc_job_submit_test",
+    enabled=False,  # Pending API migration; no CLI fallback.
     role=Role.OPERATOR,
     schema={
         "name": "hpc_job_submit_test",

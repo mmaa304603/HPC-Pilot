@@ -84,6 +84,7 @@ def hpc_login_node_processes(
 
 @hpc_tool(
     name="hpc_config_backup",
+    enabled=False,  # Pending API migration; no CLI fallback.
     role=Role.ADMIN,
     schema={
         "name": "hpc_config_backup",
@@ -180,6 +181,7 @@ def hpc_config_backup(
 
 @hpc_tool(
     name="hpc_usage_vs_budget",
+    enabled=False,  # Pending API migration; no CLI fallback.
     role=Role.VIEWER,
     schema={
         "name": "hpc_usage_vs_budget",
@@ -454,6 +456,7 @@ def hpc_notify(
 
 @hpc_tool(
     name="hpc_multi_migration_plan",
+    enabled=False,
     role=Role.VIEWER,
     schema={
         "name": "hpc_multi_migration_plan",

@@ -15,11 +15,11 @@ Setup commands:
 
 Direct cluster commands (no API key needed):
     hpc-pilot health         Check cluster health
-    hpc-pilot nodes [NODE]   Show Slurm node status
-    hpc-pilot queue          Show job queue
-    hpc-pilot qos NAME       Inspect or modify a QOS (dry-run by default)
+    hpc-pilot slurm ping     Check Slurm controllers through REST
+    hpc-pilot slurm nodes    Show Slurm node status
+    hpc-pilot slurm jobs     Show job queue
     hpc-pilot warewulf       Show Warewulf node status
-    hpc-pilot spack          Spack environment and compiler queries
+    hpc-pilot spack          Spack profile and software queries
     hpc-pilot ansible        Run an Ansible playbook (dry-run by default)
     hpc-pilot version        Show version information
 """
@@ -49,15 +49,7 @@ from hpc_pilot._cli_base import (  # noqa: F401 — re-exported for tests
 from hpc_pilot._cli_chat import chat_command, cron_command, shell_command, tui_command
 from hpc_pilot._cli_daemon import daemon_command
 from hpc_pilot._cli_gateway import gateway_command, webui_command
-from hpc_pilot._cli_slurm import (
-    account_command,
-    accounting_command,
-    nodes_command,
-    qos_command,
-    queue_command,
-    reservation_command,
-    sdiag_command,
-)
+from hpc_pilot._cli_slurm import register as register_slurm_commands
 from hpc_pilot._cli_system import ansible_command, health_command, spack_command, warewulf_command
 
 
@@ -157,33 +149,11 @@ def main(argv: list[str] | None = None) -> int:
     setup_p.set_defaults(func=setup_command)
 
     # health
-    health_p = subs.add_parser("health", help="Check cluster health")
+    health_p = subs.add_parser("health", help="Check service API access")
     _add_cluster_arg(health_p)
     health_p.set_defaults(func=health_command)
 
-    # nodes
-    nodes_p = subs.add_parser("nodes", help="Show Slurm node status")
-    _add_cluster_arg(nodes_p)
-    nodes_p.add_argument("node", nargs="?", default="", help="Node name (omit for all)")
-    nodes_p.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
-    nodes_p.set_defaults(func=nodes_command)
-
-    # queue
-    queue_p = subs.add_parser("queue", help="Show job queue")
-    _add_cluster_arg(queue_p)
-    queue_p.add_argument("--user", help="Filter by user")
-    queue_p.add_argument("--partition", help="Filter by partition")
-    queue_p.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
-    queue_p.set_defaults(func=queue_command)
-
-    # qos
-    qos_p = subs.add_parser("qos", help="Inspect or modify a Slurm QOS")
-    _add_cluster_arg(qos_p)
-    qos_p.add_argument("name", help="QOS name")
-    qos_p.add_argument("--max-wall-min", type=int, dest="max_wall_min", help="Max wall time (min)")
-    qos_p.add_argument("--apply", action="store_true", help="Apply changes (default: dry-run)")
-    qos_p.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
-    qos_p.set_defaults(func=qos_command)
+    register_slurm_commands(subs)
 
     # warewulf
     ww_p = subs.add_parser("warewulf", help="Show Warewulf node status")
@@ -195,13 +165,13 @@ def main(argv: list[str] | None = None) -> int:
     spack_p = subs.add_parser("spack", help="Spack queries")
     _add_cluster_arg(spack_p)
     spack_p.add_argument(
-        "--json", action="store_true", help="Emit machine-readable JSON (env list only)"
+        "--json", action="store_true", help="Emit machine-readable JSON"
     )
     spack_subs = spack_p.add_subparsers(dest="action")
-    spack_subs.add_parser("list", help="List environments")
-    spack_find_p = spack_subs.add_parser("find", help="List specs in an environment")
-    spack_find_p.add_argument("env", help="Environment name")
-    spack_subs.add_parser("compilers", help="List compilers")
+    spack_subs.add_parser("profiles", help="List authorized solver profiles")
+    for operation in ("packages", "installations", "compilers", "modules", "providers"):
+        command = spack_subs.add_parser(operation, help=f"Read {operation} for a profile")
+        command.add_argument("--profile", required=True, help="Gateway profile ID")
     spack_p.set_defaults(func=spack_command)
 
     # ansible
@@ -213,77 +183,6 @@ def main(argv: list[str] | None = None) -> int:
     ansible_p.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
     ansible_p.add_argument("--check", action="store_true", help="Ansible check mode")
     ansible_p.set_defaults(func=ansible_command)
-
-    # reservation
-    res_p = subs.add_parser("reservation", help="Manage Slurm reservations")
-    _add_cluster_arg(res_p)
-    res_subs = res_p.add_subparsers(dest="action")
-
-    res_list_p = res_subs.add_parser("list", help="List reservations")
-    res_list_p.set_defaults(func=reservation_command)
-
-    res_create_p = res_subs.add_parser("create", help="Create a reservation")
-    res_create_p.add_argument("name", help="Reservation name")
-    res_create_p.add_argument("--nodes", required=True, help="Node list or range")
-    res_create_p.add_argument("--start", required=True, help="Start time (e.g. 'now')")
-    res_create_p.add_argument("--duration", required=True, help="Duration (e.g. '4:00:00')")
-    res_create_p.add_argument("--users", default="", help="Comma-separated users")
-    res_create_p.add_argument("--accounts", default="", help="Comma-separated accounts")
-    res_create_p.add_argument("--flags", default="", help="Reservation flags")
-    res_create_p.add_argument("--apply", action="store_true", help="Execute (default: dry-run)")
-    res_create_p.set_defaults(func=reservation_command)
-
-    res_update_p = res_subs.add_parser("update", help="Update a reservation")
-    res_update_p.add_argument("name", help="Reservation name")
-    res_update_p.add_argument("--nodes", default="")
-    res_update_p.add_argument("--start", default="")
-    res_update_p.add_argument("--duration", default="")
-    res_update_p.add_argument("--users", default="")
-    res_update_p.add_argument("--flags", default="")
-    res_update_p.add_argument("--apply", action="store_true", help="Execute (default: dry-run)")
-    res_update_p.set_defaults(func=reservation_command)
-
-    res_del_p = res_subs.add_parser("delete", help="Delete a reservation")
-    res_del_p.add_argument("name", help="Reservation name")
-    res_del_p.add_argument("--apply", action="store_true", help="Execute (default: dry-run)")
-    res_del_p.add_argument("--yes", action="store_true", help="Skip confirmation")
-    res_del_p.set_defaults(func=reservation_command)
-
-    res_p.set_defaults(func=reservation_command)
-
-    # account
-    acc_p = subs.add_parser("account", help="Manage Slurm accounting accounts")
-    _add_cluster_arg(acc_p)
-    acc_subs = acc_p.add_subparsers(dest="action")
-
-    acc_list_p = acc_subs.add_parser("list", help="List accounts")
-    acc_list_p.set_defaults(func=account_command)
-
-    acc_create_p = acc_subs.add_parser("create", help="Create an account")
-    acc_create_p.add_argument("name", help="Account name")
-    acc_create_p.add_argument("--description", default="")
-    acc_create_p.add_argument("--organization", default="")
-    acc_create_p.add_argument("--apply", action="store_true", help="Execute (default: dry-run)")
-    acc_create_p.add_argument("--yes", action="store_true", help="Skip confirmation")
-    acc_create_p.set_defaults(func=account_command)
-
-    acc_p.set_defaults(func=account_command)
-
-    # accounting
-    acctg_p = subs.add_parser("accounting", help="Query Slurm job accounting history")
-    _add_cluster_arg(acctg_p)
-    acctg_p.add_argument("--user", help="Filter by user")
-    acctg_p.add_argument("--account", help="Filter by account")
-    acctg_p.add_argument("--start", help="Start date (e.g. 2026-06-01)")
-    acctg_p.add_argument("--end", help="End date")
-    acctg_p.add_argument("--state", help="Job state filter (e.g. FAILED,TIMEOUT)")
-    acctg_p.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
-    acctg_p.set_defaults(func=accounting_command)
-
-    # sdiag
-    sdiag_p = subs.add_parser("sdiag", help="Show Slurm scheduler diagnostics")
-    _add_cluster_arg(sdiag_p)
-    sdiag_p.set_defaults(func=sdiag_command)
 
     # cron (scheduled monitoring)
     cron_p = subs.add_parser("cron", help="Scheduled cluster health monitoring")

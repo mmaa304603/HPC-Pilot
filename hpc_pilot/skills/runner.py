@@ -267,6 +267,25 @@ class SkillRunner:
         from hpc_pilot.rbac import Role
 
         skill = load_skill(name)
+        # Existing service runbooks encode CLI arguments and output parsing.
+        # Refuse them before any step runs until their API contracts are migrated.
+        def service_step(value: Any) -> bool:
+            if isinstance(value, dict):
+                tool = value.get("tool", "")
+                if isinstance(tool, str) and tool.startswith(
+                    ("hpc_slurm_", "hpc_warewulf_", "hpc_spack_")
+                ):
+                    return True
+                return any(service_step(item) for item in value.values())
+            if isinstance(value, list):
+                return any(service_step(item) for item in value)
+            return False
+
+        if service_step(asdict(skill)):
+            raise ValueError(
+                "Service runbooks are paused during the API prototype migration; "
+                "use the operation-specific API tools directly."
+            )
 
         # RBAC: skill-level gate before any step runs
         required = Role(skill.required_role)

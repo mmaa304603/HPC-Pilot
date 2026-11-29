@@ -177,6 +177,7 @@ def hpc_ansible_role_list(*, cluster: str = "default") -> list[str]:
 
 @hpc_tool(
     name="hpc_ansible_inventory_from_truth",
+    enabled=False,  # Pending API migration; no CLI fallback.
     role=Role.ADMIN,
     schema={
         "name": "hpc_ansible_inventory_from_truth",
@@ -586,6 +587,7 @@ def hpc_ansible_playbook_run(
 
 @hpc_tool(
     name="hpc_ansible_inventory_generate",
+    enabled=False,  # Pending API migration; no CLI fallback.
     role=Role.VIEWER,
     schema={
         "name": "hpc_ansible_inventory_generate",

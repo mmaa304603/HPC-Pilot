@@ -45,6 +45,7 @@ def _query_single(tool: str, args: dict[str, Any], cluster: str) -> str:
 
 @hpc_tool(
     name="hpc_multi_query",
+    enabled=False,  # Re-enable after nested calls preserve caller identity and audit context.
     role=Role.VIEWER,
     schema={
         "name": "hpc_multi_query",

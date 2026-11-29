@@ -59,8 +59,7 @@ include = ["hpc_pilot*"]
 
 [tool.setuptools.package-data]
 "hpc_pilot.hermes_plugin" = ["plugin.yaml", "skin.yaml"]
-"hpc_pilot.api" = ["config.example.ini"]
-"hpc_pilot.api.spack_server" = ["server.example.yaml"]
+"hpc_pilot.api" = ["api.example.yaml"]
 
 [tool.ruff]
 line-length = 100

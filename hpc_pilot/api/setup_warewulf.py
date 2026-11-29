@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import configparser
 import os
 import pwd
 import re
@@ -75,20 +74,29 @@ def configuration_texts(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", help="Override the shared API settings file")
     parser.add_argument("--api-user", help="Override warewulf.user from the settings file")
+    parser.add_argument("--cluster", help="Named cluster in the API YAML")
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
         parser.error("Run with sudo: sudo /usr/bin/python3 -m hpc_pilot.api.setup_warewulf")
     try:
-        settings, selected_path, client_user = config.setup_configuration(args.config)
+        settings, selected_path, client_user = config.setup_configuration(cluster=args.cluster)
         config.setup_port(settings["warewulf"]["url"])
         api_user = args.api_user or settings["warewulf"]["user"]
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", api_user):
             parser.error(
                 "API username may contain only letters, digits, underscore, dot, and dash."
             )
-        status = _setup(api_user, client_user, api_config_path=selected_path)
+        status = _setup(
+            api_user,
+            client_user,
+            api_config_path=selected_path,
+            api_cluster=args.cluster,
+            credentials_path=Path(
+                settings["warewulf"]["credentials_file"]
+                or config.default_credentials_path("warewulf")
+            ),
+        )
         print(f"Client settings: {selected_path}")
         return status
     except (
@@ -97,7 +105,6 @@ def main(argv: list[str] | None = None) -> int:
         KeyError,
         RuntimeError,
         WarewulfAPIError,
-        configparser.Error,
         subprocess.SubprocessError,
     ) as exc:
         print(f"Setup failed: {exc}", file=sys.stderr)
@@ -111,6 +118,8 @@ def _setup(
     config_path: Path = Path("/etc/warewulf/warewulf.conf"),
     client_dir: Path | None = None,
     api_config_path: Path | None = None,
+    api_cluster: str | None = None,
+    credentials_path: Path | None = None,
 ) -> int:
     import yaml
 
@@ -121,7 +130,7 @@ def _setup(
     owner = pwd.getpwnam(client_user)
     auth_path = config_path.with_name("auth.conf")
     client_dir = client_dir or config.api_directory(Path(owner.pw_dir))
-    credentials_path = client_dir / "credentials" / "warewulf.env"
+    credentials_path = credentials_path or client_dir / "credentials" / "warewulf.env"
     if any(
         path.is_symlink()
         for path in (config_path, auth_path, credentials_path.parent, credentials_path)
@@ -168,6 +177,7 @@ def _setup(
             },
             uid=owner.pw_uid,
             gid=owner.pw_gid,
+            cluster=api_cluster,
         )
     print("Enabling the localhost management API and restarting warewulfd...")
     config_stat = config_path.stat()

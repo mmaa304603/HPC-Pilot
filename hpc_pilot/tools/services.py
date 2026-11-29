@@ -12,6 +12,7 @@ _SLURM_ACTIONS = frozenset({"start", "stop", "restart", "status"})
 
 @hpc_tool(
     name="hpc_slurm_service",
+    enabled=False,  # Pending API migration; no CLI fallback.
     role=Role.ADMIN,
     schema={
         "name": "hpc_slurm_service",

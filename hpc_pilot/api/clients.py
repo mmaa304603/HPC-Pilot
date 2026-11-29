@@ -86,14 +86,24 @@ def make_slurm_client(
 ) -> SlurmClient:
     selected, environment = _settings("slurm", settings, overrides, environ)
     user = selected.get("user", "").strip() or pwd.getpwuid(os.geteuid()).pw_name
-    token = _secret("slurm", "SLURM_JWT", selected, credentials, environment)
     allow_local = str(selected.get("allow_local_token", "true")).lower()
     if allow_local not in ("true", "false", "yes", "no", "1", "0", "on", "off"):
         raise ValueError("allow_local_token must be a boolean.")
-    if not token:
-        if credentials is not None or allow_local in ("false", "no", "0", "off"):
-            raise SlurmAPIError("Provide a Slurm JWT; local token issuance is disabled.")
+    external = (
+        credentials is not None
+        or bool(environment.get("SLURM_JWT"))
+        or bool(selected.get("credentials_file", "").strip())
+    )
+    if not external and allow_local in ("true", "yes", "1", "on"):
+        # Fresh per client, held only in memory. Never renew by replaying a request.
         token = user_token(user, str(config.SLURM_CONF))
+    else:
+        token = _secret("slurm", "SLURM_JWT", selected, credentials, environment)
+        if not token:
+            raise SlurmAPIError(
+                "Provide a Slurm JWT in the selected credentials; "
+                "local token issuance is disabled for this authentication source."
+            )
     version = selected.get("api_version", "auto").strip()
     return _construct(
         SlurmClient,

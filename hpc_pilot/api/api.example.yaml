@@ -1,0 +1,67 @@
+# One editable API configuration for clients, agent tools, and service setup.
+# Secrets stay in private credential files. Server settings apply during setup.
+# Blank credential paths use private defaults, or local Slurm JWT issuance when enabled.
+default_cluster: default
+clusters:
+  default:
+    slurm:
+      client:
+        url: 127.0.0.1:6820
+        api_version: auto
+        # CLI and agent: blank credentials_file obtains a fresh local JWT per client.
+        # Set false for file-only authentication; remote clients need saved credentials.
+        allow_local_token: true
+        credentials_file: ''
+        user: ''
+        timeout: 10.0
+      server:
+        accounting: false
+    warewulf:
+      client:
+        url: 127.0.0.1:9873
+        user: hpc-pilot
+        timeout: 10.0
+        credentials_file: ''
+    spack:
+      client:
+        url: 127.0.0.1:8765
+        timeout: 10.0
+        credentials_file: ''
+      server:
+        executable: /opt/spack/bin/spack
+        spack_version: 0.23.1
+        spack_python: /opt/hpc-pilot/spack-api/bin/python
+        state_dir: /var/lib/hpc-pilot-spack
+        store: /opt/spack/opt/spack
+        bootstrap_root: /opt/spack-bootstrap
+        executable_path: /usr/bin:/bin
+        # Setup adds identities to the generated service file, preserving existing users.
+        principals: []
+        profiles:
+          generic-gcc:
+            description: Approved GCC environment for preliminary resolution
+            allowed_roots:
+            - zlib
+            - hdf5
+            targets:
+            - x86_64
+            constraints:
+              zlib: '%gcc target=x86_64'
+              hdf5: '%gcc target=x86_64'
+            repositories:
+            - /opt/spack/var/spack/repos/builtin
+            # Supply approved compiler definitions before concretization.
+            compilers: []
+            packages: {}
+            upstreams: {}
+            modules: {}
+            reuse: false
+        concurrency: 2
+        queue_limit: 16
+        per_user_limit: 2
+        timeout_seconds: 600
+        memory_mb: 2048
+        workspace_mb: 128
+        output_bytes: 4194304
+        retention_seconds: 86400
+        max_operations: 1000

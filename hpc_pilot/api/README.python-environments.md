@@ -155,8 +155,9 @@ your site's compiler profile. Sharing the environment means package updates
 affect the app, API, and solver together. If you prefer separate environments,
 both can still use the same existing Python installation.
 
-As an administrator, point `/etc/hpc-pilot/spack-api/server.yaml` at the
-environment where you installed Clingo:
+As an administrator, set `clusters.<name>.spack.server.spack_python` in the
+shared API YAML to the environment where you installed Clingo, then rerun Spack
+setup with that YAML and `--apply` to regenerate its service configuration:
 
 ```yaml
 spack_python: /opt/hpc-pilot/spack-api/bin/python

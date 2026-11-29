@@ -72,46 +72,32 @@ def _resolve_cluster(name: str) -> Cluster:
 # ---------------------------------------------------------------------------
 
 
-def check_slurm_available(cluster: Cluster | None = None) -> bool:
-    try:
-        if cluster is not None:
-            binary = cluster.slurm("scontrol")
-        else:
-            from hpc_pilot.clusters import get_cluster
+def _api_available(service: str, cluster: Cluster | None = None) -> bool:
+    from hpc_pilot.tools._api import client_for
 
-            binary = get_cluster("default").slurm("scontrol")
-        subprocess.run([binary, "--version"], capture_output=True, check=True, timeout=5)
+    try:
+        client = client_for(service, cluster.name if cluster else "default")
+        if service == "slurm":
+            client.query("ping")
+        elif service == "warewulf":
+            client.query("nodes")
+        else:
+            client.query("capabilities")
         return True
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+    except (ValueError, RuntimeError, OSError):
         return False
+
+
+def check_slurm_available(cluster: Cluster | None = None) -> bool:
+    return _api_available("slurm", cluster)
 
 
 def check_warewulf_available(cluster: Cluster | None = None) -> bool:
-    try:
-        if cluster is not None:
-            binary = cluster.warewulf("wwctl")
-        else:
-            from hpc_pilot.clusters import get_cluster
-
-            binary = get_cluster("default").warewulf("wwctl")
-        subprocess.run([binary, "--version"], capture_output=True, check=True, timeout=5)
-        return True
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
-        return False
+    return _api_available("warewulf", cluster)
 
 
 def check_spack_available(cluster: Cluster | None = None) -> bool:
-    try:
-        if cluster is not None:
-            binary = cluster.spack()
-        else:
-            from hpc_pilot.clusters import get_cluster
-
-            binary = get_cluster("default").spack()
-        subprocess.run([binary, "--version"], capture_output=True, check=True, timeout=5)
-        return True
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
-        return False
+    return _api_available("spack", cluster)
 
 
 def check_ansible_available() -> bool:

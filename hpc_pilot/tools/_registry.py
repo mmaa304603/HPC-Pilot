@@ -61,6 +61,7 @@ def hpc_tool(
     *,
     schema: dict[str, Any] | None = None,
     handler: Callable[[dict[str, Any], Any], str] | None = None,
+    enabled: bool = True,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Register an HPC-Pilot tool function.
 
@@ -72,9 +73,10 @@ def hpc_tool(
         handler: Optional custom dispatch handler.  If omitted, a default
             handler is generated that passes ``cluster=args.get("cluster", "default")``
             and forwards all other args by name.
+        enabled: When False, omit registration and reject direct calls.
 
-    The decorated function is returned unchanged; registration is a side
-    effect.
+    Enabled functions retain their signature through a wrapper; disabled
+    functions raise before executing their body.
     """
     resolved_role: Role = Role(role) if isinstance(role, str) else role
 
@@ -87,6 +89,11 @@ def hpc_tool(
         actual_schema = _build_schema_from_function(name, None)
 
     def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+        if not enabled:
+            @functools.wraps(fn)
+            def unavailable(*args: Any, **kwargs: Any) -> Any:
+                raise RuntimeError(f"{name} is unavailable in the API prototype.")
+            return unavailable
         actual_handler = handler or _default_handler(name, fn)
 
         _TOOL_REGISTRY[name] = ToolEntry(

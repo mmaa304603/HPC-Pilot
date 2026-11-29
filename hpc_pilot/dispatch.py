@@ -6,7 +6,7 @@ import json
 import os
 import time
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 from hpc_pilot.audit import AuditEvent, audit_tool, log_audit
 from hpc_pilot.rbac import Role, check_permission
@@ -113,13 +113,28 @@ def invoke(
     *,
     role: Role,
     actor: str,
-    dry_run: bool = False,
+    dry_run: bool | None = None,
 ) -> str:
     """RBAC-check, approval-check, audit-log, and execute one HPC tool call.
 
     Permission denials are audited with returncode=126 before re-raising.
     High-risk tools create an approval request and raise with its ID.
     """
+    from hpc_pilot import tools
+    from hpc_pilot.tools._registry import get_registry
+
+    if name not in get_registry() and name not in ("hpc_skill_describe", "hpc_skill_run"):
+        raise ValueError(f"Tool {name!r} is unavailable in this prototype.")
+    args = dict(args)
+    selected_mode = args.get("dry_run", True) if dry_run is None else dry_run
+    if not isinstance(selected_mode, bool) or (
+        "dry_run" in args and not isinstance(args["dry_run"], bool)
+    ):
+        raise ValueError("dry_run must be a boolean.")
+    if dry_run is not None and "dry_run" in args and args["dry_run"] != dry_run:
+        raise ValueError("Conflicting dry_run values.")
+    dry_run = selected_mode
+    args["dry_run"] = dry_run
     try:
         check_permission(name, role)
     except PermissionError as exc:
@@ -179,14 +194,10 @@ def invoke(
             f"Approval ID: {req.id}"
         )
 
-    from hpc_pilot import tools
-
     t0 = time.monotonic()
     with audit_tool(name, actor, role.value, args, dry_run=dry_run):
         if name in ("hpc_skill_describe", "hpc_skill_run"):
             result = _dispatch_skill(name, args, role, actor)
-        elif name == "hpc_slurm_job_cancel":
-            result = _dispatch_job_cancel(args, tools, role, actor)
         else:
             result = _dispatch(name, args, tools)
     duration = time.monotonic() - t0
@@ -244,18 +255,6 @@ def _dr(args: dict[str, Any], default: bool = False) -> bool:
 # See _rebuild_dispatch() above and hpc_pilot.tools._registry.get_dispatch().
 
 
-def _dispatch_job_cancel(args: dict[str, Any], tools: Any, role: Role, actor: str) -> str:
-    """Special dispatch for hpc_slurm_job_cancel — passes role and actor for ownership check."""
-    result = tools.hpc_slurm_job_cancel(
-        args["job_id"],
-        actor=actor,
-        role=role,
-        cluster=args.get("cluster", "default"),
-        dry_run=bool(args.get("dry_run", False)),
-    )
-    return cast(str, result)
-
-
 def _dispatch_skill(name: str, args: dict[str, Any], role: Role, actor: str) -> str:
     from hpc_pilot.skills.runner import hpc_skill_describe, hpc_skill_run
 
@@ -280,5 +279,5 @@ def _dispatch(name: str, args: dict[str, Any], tools: Any) -> str:
     _ensure_dispatch()
     handler = _DISPATCH.get(name)
     if handler is None:
-        return f"[unknown tool: {name}]"
+        raise ValueError(f"Tool {name!r} is unavailable in this prototype.")
     return handler(args, tools)

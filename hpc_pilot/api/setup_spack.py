@@ -106,15 +106,36 @@ WantedBy=multi-user.target
 """
 
 
+def preserve_principals(source: dict, installed: Path) -> dict:
+    """Keep generated identities when reapplying the administrator's API YAML.
+
+    An explicitly supplied principal may change policy but cannot silently replace
+    an existing token hash. Deprovisioning/rotation remains an explicit admin task.
+    """
+    import copy
+
+    import yaml
+
+    source = copy.deepcopy(source)
+    requested = source.setdefault("principals", [])
+    if not isinstance(requested, list):
+        raise ValueError("Spack principals must be a list.")
+    if installed.exists():
+        existing = yaml.safe_load(installed.read_text())
+        if not isinstance(existing, dict) or not isinstance(existing.get("principals"), list):
+            raise ValueError("Installed Spack configuration has invalid principals.")
+        for principal in existing["principals"]:
+            entry = next((p for p in requested if p["name"] == principal["name"]), None)
+            if entry is None:
+                requested.append(principal)
+            elif entry["token_sha256"] != principal["token_sha256"]:
+                raise ValueError("Refusing to replace an existing principal token hash.")
+    return source
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--server-config",
-        type=Path,
-        required=True,
-        help="Administrator-reviewed host configuration YAML",
-    )
-    parser.add_argument("--config", help="Client INI file selection")
+    parser.add_argument("--cluster", help="Named API cluster")
     parser.add_argument(
         "--profile",
         action="append",
@@ -140,15 +161,22 @@ def main(argv=None):
         from hpc_pilot.api.spack_server.config import load_settings
 
         stage = "reading client settings"
-        client_settings = config.load_config(args.config)
+        client_settings = config.load_config(cluster=args.cluster)
         port = config.setup_port(client_settings["spack"]["url"])
         # Validate a private candidate before applying host changes. Credentials
         # are associated with a Linux user for provisioning, not inferred over HTTP.
         stage = "resolving the invoking user"
-        username = config.invoking_user() if args.apply else pwd.getpwuid(os.getuid()).pw_name
-        credentials_path = config.default_credentials_path("spack")
+        username = (
+            config.invoking_user()
+            if args.apply or os.environ.get("SUDO_USER")
+            else pwd.getpwuid(os.getuid()).pw_name
+        )
+        credentials_path = Path(
+            client_settings["spack"]["credentials_file"] or config.default_credentials_path("spack")
+        )
         stage = "reading server configuration and credentials"
-        source = yaml.safe_load(args.server_config.read_text())
+        source = config.server_settings(cluster=args.cluster)
+        source = preserve_principals(source, SERVER_CONFIG)
         principals = source.setdefault("principals", [])
         matching = next((p for p in principals if p["name"] == username), None)
         token = ""
@@ -262,9 +290,14 @@ def main(argv=None):
             owner.pw_uid,
             owner.pw_gid,
         )
-        selected = config.config_path(args.config)
+        selected = config.config_path()
         config.update_config(
-            selected, "spack", {"url": f"127.0.0.1:{port}"}, uid=owner.pw_uid, gid=owner.pw_gid
+            selected,
+            "spack",
+            {"url": f"127.0.0.1:{port}"},
+            uid=owner.pw_uid,
+            gid=owner.pw_gid,
+            cluster=args.cluster,
         )
         stage = "reloading systemd"
         subprocess.run(["systemctl", "daemon-reload"], capture_output=True, check=True)

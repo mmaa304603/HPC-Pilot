@@ -221,7 +221,7 @@ class HpcAgent:
                 args,
                 role=self.role,
                 actor=self.actor,
-                dry_run=bool(args.get("dry_run", False)),
+                dry_run=args.get("dry_run", True),
             )
         except RuntimeError as exc:
             return f"[Tool error] {exc}"

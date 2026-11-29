@@ -1,6 +1,6 @@
 """HPC Pilot Hermes Agent plugin — registers HPC cluster management tools.
 
-All 112 hpc_* tools from the hpc_pilot package are registered as a Hermes
+Enabled hpc_* tools from the hpc_pilot package are registered as a Hermes
 toolset named "hpc". Each tool call flows through:
 
 1. Hermes tool registry dispatch
@@ -48,6 +48,7 @@ def _to_openai_schema(entry: dict) -> dict:
             "type": "object",
             "properties": entry.get("input_schema", {}).get("properties", {}),
             "required": entry.get("input_schema", {}).get("required", []),
+            "additionalProperties": entry.get("input_schema", {}).get("additionalProperties", True),
         },
     }
 
@@ -76,7 +77,7 @@ def _make_handler(tool_name: str) -> Callable:
             result = invoke(
                 tool_name, effective_args,
                 role=role, actor=actor,
-                dry_run=bool(effective_args.get("dry_run", False)),
+                dry_run=effective_args["dry_run"],
             )
             return result if isinstance(result, str) else json.dumps(result, indent=2, default=str)
         except PermissionError as exc:
@@ -169,7 +170,8 @@ def register(ctx) -> None:
         handler = _make_handler(tool_name)
 
         cat = _tool_category(tool_name)
-        check_fn = _make_availability_check(cat) if cat else None
+        # API tools validate the selected cluster at call time. A probe of the default cluster must not hide tools for other configured clusters.
+        check_fn = _make_availability_check(cat) if cat == "ansible" else None
 
         ctx.register_tool(
             name=tool_name,
