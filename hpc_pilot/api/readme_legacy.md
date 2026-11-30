@@ -5,7 +5,7 @@ gateway. No LLM is required.
 
 ## Getting started
 
-Start with the [Python environment guide](README.python-environments.md) for
+Start with the [environment setup guide](README.environments.md) for
 development, service installation, sudo interpreter selection, updates, and cleanup.
 Run these commands from the repository root.
 
@@ -159,7 +159,7 @@ agent tools in `hpc_pilot/tools/` to use REST.
 ## Warewulf setup and usage
 
 Setup requires Warewulf 4.6.1+ and the compatible setup environment described in
-the [environment guide](README.python-environments.md#choose-an-environment).
+the [environment guide](README.environments.md#choose-an-environment).
 
 ```bash
 sudo "$(python -c 'import sys; print(sys.executable)')" -m hpc_pilot.api.setup_warewulf
@@ -283,7 +283,7 @@ artifacts; it does not install packages or launch build jobs.
 
 | Problem | Check |
 | --- | --- |
-| CLI rejects a documented operation with `invalid choice` | Check the imported package path and [update the installed client](README.python-environments.md#updating-installed-code); this error occurs before an API request |
+| CLI rejects a documented operation with `invalid choice` | Check the imported package path and [update the installed client](README.environments.md#updating-installed-code); this error occurs before an API request |
 | Connection refused | Service status, listener, URL, and SSH tunnel |
 | Slurm token failure | Controller access and JWT configuration; unset expired `SLURM_JWT` |
 | Warewulf HTTP 401/403 | API credentials and allowed source subnets |
@@ -300,7 +300,7 @@ artifacts; it does not install packages or launch build jobs.
 | `clients.py` | Shared client factories and credential resolution |
 | `config.py`, `config.example.ini` | Client settings and runtime paths |
 | `setup_<service>.py` | Host setup and verification |
-| [README.python-environments.md](README.python-environments.md) | Development and service Python environments |
+| [README.environments.md](README.environments.md) | Python, PyPI Hermes, and optional Node.js setup |
 | [spack_server/](spack_server/README.md) | Spack gateway and host configuration |
 
 ```bash
