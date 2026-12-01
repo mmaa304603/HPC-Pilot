@@ -40,6 +40,10 @@ python -m pip install -e '.[dev,spack-api]' httpx
 
 ### Prerequisites
 
+See the [environment guide](hpc_pilot/README.environments.md) for local `.venv`
+setup, [RAG dependencies](hpc_pilot/README.environments.md#rag-dependencies),
+and separate service environments.
+
 | Component | Required for |
 | --- | --- |
 | Python 3.11+ | HPC Pilot |
@@ -333,7 +337,7 @@ for authentication and server settings.
 | Plugin installation location | Rerun `hpc-pilot setup-hermes`, then restart chat |
 
 Python source changes need no separate compilation step. See the
-[environment guide](hpc_pilot/api/README.environments.md#updating-installed-code)
+[environment guide](hpc_pilot/README.environments.md#updating-installed-code)
 if a command still loads an older installed copy.
 
 ---

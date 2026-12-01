@@ -13,7 +13,7 @@ Clients and agent tools communicate over HTTP and need no local Spack installati
 | Access control | Bearer tokens, profile grants, viewer/operator roles, operation ownership, artifact permissions |
 
 Prepare a service-accessible Python installation using the
-[environment guide](../README.environments.md). Configure the shared API
+[environment guide](../../README.environments.md). Configure the shared API
 YAML using the [API guide](../README.md#configuration-and-authentication).
 Run checkout-relative commands from the repository root.
 
@@ -42,7 +42,7 @@ compiler list is empty. Inspect approved definitions on the service host:
 Copy the reviewed list entries into `profiles.generic-gcc.compilers`, matching
 paths, operating system, and target to this host. Do not add another `compilers`
 wrapper inside that list. The gateway does not discover compilers or bootstrap
-Clingo automatically. See [solver preparation](../README.environments.md#spack-solver-runtime).
+Clingo automatically. See [solver preparation](../../README.environments.md#spack-solver-runtime).
 
 Using the service interpreter prepared in that guide, preview and then install:
 
@@ -180,7 +180,7 @@ check timestamps and current status.
 sudo systemctl restart hpc-pilot-spack-api
 ```
 
-See [updating installed code](../README.environments.md#updating-installed-code).
+See [updating installed code](../../README.environments.md#updating-installed-code).
 Restart interrupts pending operations; choose an appropriate maintenance time.
 
 ### Foreground debugging

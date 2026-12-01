@@ -62,6 +62,7 @@ from hpc_pilot.tools.metrics.prometheus import (  # noqa: F401
     hpc_storage_mounts,
 )
 from hpc_pilot.tools.multi import hpc_multi_query  # noqa: F401
+from hpc_pilot.tools.rag import hpc_rag_search  # noqa: F401
 from hpc_pilot.tools.observability.gpu import (  # noqa: F401
     hpc_gpu_dcgm_diag,
     hpc_gpu_nvidia_smi,

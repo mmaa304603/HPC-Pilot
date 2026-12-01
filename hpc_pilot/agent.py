@@ -89,8 +89,20 @@ def _find_hermes() -> str:
         full = os.path.join(path, "hermes")
         if os.path.isfile(full) and os.access(full, os.X_OK):
             return full
+    sibling = pathlib.Path(sys.executable).with_name("hermes")
+    if sibling.is_file() and os.access(sibling, os.X_OK):
+        return str(sibling)
     # Last resort — hope it's on PATH
     return "hermes"
+
+
+def _hermes_env(agent: HpcAgent) -> dict[str, str]:
+    """Enable document retrieval for chats launched by HPC-Pilot."""
+    env = os.environ.copy()
+    env["HPC_PILOT_CHAT"] = "1"
+    env.setdefault("HPC_PILOT_ACTOR", agent.actor)
+    env.setdefault("HPC_PILOT_ROLE", agent.role.value)
+    return env
 
 
 def _load_env() -> None:
@@ -169,6 +181,7 @@ class HpcAgent:
         try:
             proc = subprocess.run(
                 cmd,
+                env=_hermes_env(self),
                 capture_output=True,
                 text=True,
                 timeout=600,
@@ -411,8 +424,7 @@ def run_chat_loop(agent: HpcAgent, initial_history: list[dict[str, Any]] | None 
     if agent.model:
         cmd.extend(["-m", agent.model])
 
-    os.environ.setdefault("HPC_PILOT_ACTOR", agent.actor)
-    os.environ.setdefault("HPC_PILOT_ROLE", agent.role.value)
+    os.environ.update(_hermes_env(agent))
 
     print(f"HPC Pilot -> Hermes Agent  [model: {agent.model} | role: {agent.role.value}]")
     print()

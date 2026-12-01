@@ -1,0 +1,2 @@
+# Install the locally built wheel first; do not replace it with stock PyPI 1.0.0.
+rag-memory-plugin==1.0.0+hpcpilot.1

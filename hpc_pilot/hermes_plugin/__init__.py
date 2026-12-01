@@ -161,6 +161,9 @@ def register(ctx) -> None:
     the Hermes ``PluginContext`` signature.
     """
     from hpc_pilot.agent import TOOL_SCHEMAS
+    from hpc_pilot.rag.chat import document_context
+
+    ctx.register_hook("pre_llm_call", document_context)
 
     registered = 0
     for entry in TOOL_SCHEMAS:

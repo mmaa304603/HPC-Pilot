@@ -28,3 +28,9 @@ dist/
 *.sqlite
 *.sqlite3
 *.db
+
+# RAG compatibility experiments and local test assets
+/hpc_pilot/rag/tests/
+
+# Local RAG corpus, indexes, reports, and embedding-model weights
+/hpc_pilot/rag/data/

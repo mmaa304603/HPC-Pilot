@@ -56,6 +56,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["hpc_pilot*"]
+exclude = ["hpc_pilot.rag.tests*", "hpc_pilot.rag.data*"]
 
 [tool.setuptools.package-data]
 "hpc_pilot.hermes_plugin" = ["plugin.yaml", "skin.yaml"]

@@ -19,7 +19,7 @@ The agent exposes a subset of client operations, documented in the
 
 Use an installed HPC-Pilot environment. For installation, missing pip/pytest,
 sudo interpreter selection, and package updates, see the
-[environment setup guide](README.environments.md).
+[environment setup guide](../README.environments.md).
 Run checkout-relative commands below from the repository root.
 
 1. Create, edit, and select your API YAML as shown below.
@@ -266,7 +266,7 @@ See the [Spack tunnel example](spack_server/README.md#remote-client).
 | Warewulf 401/403 | Check API credentials and allowed source subnets |
 | Spack token/solver errors | Follow the [gateway troubleshooting guide](spack_server/README.md#troubleshooting) |
 | Connection refused | Check listener, service status, selected URL, and tunnel |
-| `invalid choice`, missing `crypt`, or stale commands | Check the loaded package and [update the installed code](README.environments.md#updating-installed-code) |
+| `invalid choice`, missing `crypt`, or stale commands | Check the loaded package and [update the installed code](../README.environments.md#updating-installed-code) |
 | Setup fails after changes | Inspect current service logs; setup does not roll back applied changes |
 
 ## Code and tests
