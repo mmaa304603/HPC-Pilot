@@ -83,67 +83,31 @@ keep the checkout available and rerun installation when dependencies change.
 
 ## RAG dependencies
 
-The base HPC-Pilot installation does not include the optional embedding libraries.
-Install them in the same activated `.venv` that runs chat and the RAG commands.
-Packages installed in `/opt/hpc-pilot/venv` are not available in `.venv`.
-The Linux CPU setup below was verified with Python **3.13.18**.
-
-First, download and build the pinned library-only RAG wheel. The artifacts are
-gitignored, so a fresh checkout needs this step even if another environment has
-the package installed:
+Install document-search dependencies in the same activated `.venv` that runs chat:
 
 ```bash
-mkdir -p hpc_pilot/rag/tests/artifacts
-python -m pip download --no-deps --only-binary=:all: \
-  --dest hpc_pilot/rag/tests/artifacts 'rag-memory-plugin==1.0.0'
-python hpc_pilot/rag/patches/build_backend_wheel.py \
-  hpc_pilot/rag/tests/artifacts/rag_memory_plugin-1.0.0-py3-none-any.whl \
-  hpc_pilot/rag/tests/artifacts
-```
-
-The builder checks the upstream wheel's hash and removes its native Hermes plugin
-registration without changing its Python library code. The resulting version is
-`1.0.0+hpcpilot.1`; install this wheel rather than stock `rag-memory-plugin`.
-See the [compatibility audit](rag/COMPATIBILITY.md#reproducible-packaging-patch)
-for patch details.
-
-Install CPU-only PyTorch first, then the patched wheel with its `[neural]` extra
-and the embedding-library versions verified in this environment:
-
-```bash
-python -m pip install --index-url https://download.pytorch.org/whl/cpu \
-  'torch==2.15.0+cpu'
-python -m pip install -c hpc_pilot/rag/constraints.txt \
-  'hpc_pilot/rag/tests/artifacts/rag_memory_plugin-1.0.0+hpcpilot.1-py3-none-any.whl[neural]' \
-  'torch==2.15.0+cpu' 'sentence-transformers==6.3.0' 'numpy==2.5.5' \
-  'transformers==5.24.1' 'huggingface-hub==2.5.0' 'tokenizers==0.23.3' \
-  'scikit-learn==1.9.1' 'scipy==1.18.1' 'setuptools==84.2.1'
+python -m pip install -e '.[rag]'
+python -m pip uninstall rag-memory-plugin  # only when upgrading an older installation
 python -m pip check
 ```
 
-`[neural]` selects optional dependencies for local text embeddings. Sentence
-Transformers runs the embedding workflow, PyTorch executes the model on CPU, and
-NumPy handles vectors. These libraries do not install or replace the chat model.
-Keep using `-c hpc_pilot/rag/constraints.txt` when updating RAG dependencies so
-pip retains the patched distribution.
+The RAG extra installs ChromaDB, Sentence Transformers, and PyMuPDF. Embeddings
+run on CPU. Existing weights in `hpc_pilot/rag/data/models/all-MiniLM-L6-v2/`
+are reused; otherwise the loader uses the Hugging Face cache or downloads the
+model. Provision the model before disconnected use. These dependencies do not
+replace the configured chat model.
 
-The MiniLM model weights are separate from the Python packages. Follow the
-[local model setup](rag/COMPATIBILITY.md#local-embedding-model) if they are not
-already in `hpc_pilot/rag/data/models/all-MiniLM-L6-v2`. Existing documents,
-model weights, and indexes remain in `hpc_pilot/rag/data/` when switching venvs.
-Then follow the [RAG pipeline](rag/README.md) to ingest and retrieve documents:
+Manuals remain in `hpc_pilot/rag/data/documents/`; place saved configuration in
+`hpc_pilot/rag/data/configuration/`. The Chroma index lives in
+`hpc_pilot/rag/data/vector_db/`. An old SQLite index is not used. For a new corpus,
+run:
 
 ```bash
-# For an existing index
-python -m hpc_pilot.rag verify
+python -m hpc_pilot.rag ingest
 python -m hpc_pilot.rag search 'Explain the monitoring configuration'
 ```
 
-On November 30, 2026, this `.venv` passed all 31 local RAG regression tests,
-dependency checks, and a separate CPU ingestion/retrieval check with network
-connections blocked. The existing index also passed verification. These checks
-covered embeddings, metadata, retrieval, and the Hermes integration; they did
-not rerun live chat-model generation in `.venv`.
+See the [RAG workflow](rag/README.md) for updates, folder filters, and chat use.
 
 ## Daily use and Hermes registration
 
@@ -202,18 +166,14 @@ python -m pytest hpc_pilot/api/tests -q
 Run tests as your regular user. The project-wide test command is
 `python -m pytest tests -v`.
 
-If the local RAG tests are present, run them after installing the RAG dependencies
-and provisioning the model:
+After installing the RAG dependencies, run its isolated regression tests:
 
 ```bash
-HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 OMP_NUM_THREADS=2 \
-  python -m unittest discover -s hpc_pilot/rag/tests -p 'test_*.py' -v
-python hpc_pilot/rag/tests/smoke.py
+python -m pytest tests/test_rag.py -q
 ```
 
-`hpc_pilot/rag/tests/` is intentionally gitignored; its test scripts are not
-included in fresh clones. The pipeline's `verify` and `search` commands remain
-available for checking an existing index.
+These tests use temporary corpora and do not change the local index. Use `ingest`
+to rebuild after document changes and `search` to check retrieval with the installed model.
 
 ## Spack service environment
 

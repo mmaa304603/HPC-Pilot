@@ -1,119 +1,118 @@
-# HPC-Pilot RAG Pipeline
+# Local document search
 
-The pipeline ingests local documents, verifies stored text and embeddings, and
-retrieves relevant passages for `hpc-pilot chat` through `hpc_rag_search`.
+HPC-Pilot indexes local documents in ChromaDB and exposes semantic search to
+Hermes through `hpc_rag_search`. Hermes continues to generate chat answers.
+Search runs only when the tool is called; the chat hook supplies tool guidance.
 
-Commands assume the project's virtual environment is activated and the working
-directory is the repository root.
+## Setup
 
-## Package and integration
+Activate the project environment and install the optional dependencies:
 
-HPC-Pilot uses [rag-memory-plugin](https://pypi.org/project/rag-memory-plugin/)
-version 1.0.0 as its retrieval library. Its `RAGCore` provides document storage
-in SQLite and keyword/neural search. HPC-Pilot integrates it through these layers:
-
-- [`backend.py`](backend.py) wraps `RAGCore` with compatible API calls, local CPU
-  embeddings using Sentence Transformers, and normalized search metadata.
-- [`pipeline.py`](pipeline.py) handles document chunking, index rebuilding, source
-  metadata, and verification. It stores text and embeddings under `data/index/`.
-- [`tools/rag.py`](../tools/rag.py) exposes retrieval as `hpc_rag_search` through
-  HPC-Pilot's permissions and audit logging.
-- [`chat.py`](chat.py) supplies retrieved passages, source paths, and chunk numbers
-  before each chat turn through HPC-Pilot's own Hermes `pre_llm_call` hook.
-  The configured chat model uses these passages to generate its answer.
-
-The upstream native Hermes memory plugin passes unsupported arguments to
-`RAGCore`. Our reproducible wheel build, `1.0.0+hpcpilot.1`, removes its automatic
-plugin discovery entry point while preserving the upstream Python library.
-HPC-Pilot uses that library for document retrieval; conversation capture is disabled.
-
-[`COMPATIBILITY.md`](COMPATIBILITY.md) is the maintenance reference for the
-audited API, adapter decisions, exact wheel patch, and verification results.
-
-## Layout
-
-```text
-hpc_pilot/rag/
-  pipeline.py
-  backend.py
-  COMPATIBILITY.md
-  data/                             # Gitignored
-    documents/                      # Source documents
-    models/all-MiniLM-L6-v2/          # Local embedding model
-    index/
-      documents.db                  # Text, metadata, keyword terms, and vectors
-      manifest.json                 # Source hashes and model information
-      ingestion-report.json
-    archive/
-  tests/                            # Gitignored local tests
+```bash
+python -m pip install -e '.[rag]'
+python -m pip check
 ```
 
-Install the pinned backend and embedding dependencies using the
-[environment guide](../README.environments.md#rag-dependencies).
-Model setup is described in [COMPATIBILITY.md](COMPATIBILITY.md#local-embedding-model).
-Keep model weights immutable after indexing;
-rebuild the index when replacing them.
+When upgrading an environment that used the old backend, remove its distribution:
 
-## Ingestion
+```bash
+python -m pip uninstall rag-memory-plugin
+```
+
+The embedding model is `sentence-transformers/all-MiniLM-L6-v2`, run on CPU and
+cached once per process. An existing model at
+`data/models/all-MiniLM-L6-v2/` is reused. Otherwise the loader uses the Hugging
+Face cache and downloads the model if it is missing. Provision the model before
+using a disconnected machine. Embedding and search do not call the chat model.
+
+## Documents and indexing
+
+Place manuals and runbooks under `hpc_pilot/rag/data/documents/`, and saved cluster
+configuration under `hpc_pilot/rag/data/configuration/`. Supported extensions are
+`.pdf`, `.txt`, `.md`, and `.conf`. PDFs must contain extractable text; image-only
+pages need OCR first. Text files must be UTF-8.
+
+These two folders determine the `subject`: `documents` or `configuration`.
+For example, `documents/slurm/runbook.pdf` belongs to `documents`, while
+`configuration/slurm.conf` belongs to `configuration`. Nested folders and file
+extensions do not change the subject. Only these two source folders are indexed.
+
+Build the index directly from the source files:
 
 ```bash
 python -m hpc_pilot.rag ingest
 ```
 
-Input currently requires UTF-8 text. PDFs and other binary formats need text
-extraction first. Long documents are split to fit the embedding model's token
-limit, preserving source positions and text. Empty documents are rejected.
+Run the same ingestion command after adding, editing, or deleting documents.
+Successful ingestion reports the number of indexed chunks.
+When upgrading an existing index, move saved configuration files into
+`data/configuration/` and run ingestion once to apply the two-subject layout.
 
-The replacement index is verified before publication. Run ingestion while the
-index is idle; the database and manifest are published as separate file replacements.
-A staging failure preserves the previous index. Reingest if publication is interrupted.
+Ingestion extracts PDF pages or text, normalizes whitespace, and makes 500-word chunks with 50-word
+overlap. Each chunk records its source path, subject, page, and chunk number.
+Embeddings are normalized 384-dimensional vectors. The model uses its default
+sequence limit, so long chunks can be truncated during embedding.
 
-## Ingestion verification
+A rebuild generates all embeddings before replacing the Chroma collection.
+Run ingestion while searches are idle: collection replacement is not atomic.
+An extraction or embedding failure leaves the existing collection intact; a
+failure during collection replacement requires another ingestion run.
 
-```bash
-python -m hpc_pilot.rag verify
-```
+Search reads the last built index. Changed sources take effect after ingestion;
+search does not rebuild the index. Use a test search to check retrieval.
 
-Checks cover SQLite integrity, source hashes, exact stored text and metadata,
-document and embedding counts, model identity, and finite nonzero vectors of the
-expected dimension. Verification does not load the embedding model.
-
-## Retrieval testing
-
-```bash
-python -m hpc_pilot.rag search \
-  'How should I investigate an overheating graphics card?'
-```
-
-Retrieval verifies ingestion first and returns JSON containing passages, scores,
-and source metadata. Neural retrieval is the default; `--mode hybrid` selects
-combined keyword/neural ranking. `--limit` controls the result count.
-
-Use representative documents and expected-source queries to assess retrieval
-quality. No generation model is called here.
-
-## Chat
-
-HPC-Pilot retrieves relevant passages before each chat turn and supplies them to
-the model with source paths and chunk numbers. No filename or explicit search
-request is needed: **Explain the monitoring configuration.** The model can call
-`hpc_rag_search` for additional searches.
-
-Install this checkout into the environment that runs Hermes, then start a new
-chat. An editable install keeps code and local data paths attached to the checkout:
+## Search
 
 ```bash
-python -m pip install -e .
+python -m hpc_pilot.rag search 'How are GPU resources configured?' --limit 3
+python -m hpc_pilot.rag subjects
+python -m hpc_pilot.rag search 'How are GPU resources configured?' --subject documents
+python -m hpc_pilot.rag search 'What configuration is saved for this cluster?' --subject configuration
 hpc-pilot chat
 ```
 
-The HPC-Pilot Hermes plugin must be enabled (`hpc-pilot setup-hermes` sets it up).
-Setting `PYTHONPATH` alone does not replace an older installation: Hermes puts
-its own installed package directory first during startup.
-Search uses the existing viewer permission and audit path. The corpus is shared
-across clusters. Embeddings stay local; retrieved passages become context for the
-configured chat model, including a remote provider if one is selected.
-Missing or stale indexes return an ingestion instruction. Chat does not ingest files.
-The retrieval hook runs only in chats launched by HPC-Pilot. Start a new chat
-after code changes so Hermes loads the updated plugin.
+Hermes can discover indexed subjects through `hpc_rag_subjects` and choose an optional
+filter when the question clearly matches one. Broad or ambiguous questions search
+all documents. If a filtered search provides insufficient evidence, Hermes is
+instructed to retry without the filter. Subject discovery reads indexed metadata
+without loading the embedding model.
 
+The CLI and chat tool return passages with `id`, `content`, `score`, and
+`metadata` containing `source`, `subject`, `page`, and `chunk`. Scores are cosine
+similarities. Queries accept 1–4,000 characters and limits from 1 to 10.
+Search is semantic; there is no hybrid search mode. The model is instructed to
+cite the source, page, and chunk, ignore irrelevant passages, and use cluster
+tools for live state. A subject filter selects documents; it is not an access
+control boundary. Both subjects currently use the existing viewer permission
+and audit path; subject-specific role restrictions are not implemented yet.
+The direct CLI relies on filesystem permissions.
+
+## Files
+
+- `ingestion.py`: source discovery, PDF/text extraction, and overlapping chunks.
+- `embeddings.py`: CPU model loading, Chroma collection, and index rebuilding.
+- `retriever.py`: semantic search, subject filtering, and optional title-page expansion.
+- `pipeline.py`: CLI and passage-format adapter for the chat tool.
+- `chat.py`: guidance for HPC-Pilot chat sessions.
+
+Local state stays under the gitignored `data/` directory:
+
+```text
+data/
+  documents/                # Manuals and runbooks
+  configuration/            # Saved cluster configuration
+  models/all-MiniLM-L6-v2/
+  vector_db/                 # Chroma persistence
+```
+
+Restart existing chat processes after upgrading.
+
+## Tests
+
+```bash
+python -m pytest tests/test_rag.py -q
+```
+
+Tests use temporary document collections, real Chroma persistence, PDF extraction,
+and deterministic test embeddings. To check the installed model and real corpus,
+run the CLI ingestion and search commands above.

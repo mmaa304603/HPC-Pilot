@@ -15,6 +15,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+rag = [
+    "chromadb>=1,<2",
+    "sentence-transformers>=3,<7",
+    "PyMuPDF>=1.24,<2",
+]
 spack-api = [
     "fastapi>=0.115,<1",
     "pydantic>=2,<3",

@@ -102,6 +102,11 @@ For a local model, configure its provider and endpoint through Hermes first.
 `hpc-pilot config set/get/show` forwards to Hermes configuration. Set
 `HPC_PILOT_MODEL` in `~/.hpc-pilot/.env` to choose HPC Pilot's default model.
 
+Configure both Hermes and your model service for at least 64,000 context tokens,
+with enough memory on the model host to support that window. Verify the service's
+active context size, since changing Hermes's setting alone does not change the
+service's allocation.
+
 ---
 
 ## Commands
