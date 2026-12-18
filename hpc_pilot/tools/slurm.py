@@ -105,7 +105,7 @@ def hpc_slurm_accounting(filters: dict[str, Any] | None = None, *, cluster: str 
     return client_for("slurm", cluster).accounting_query("jobs", **(filters or {}))
 
 
-@api_tool(Role.ADMIN)
+@api_tool(Role.ADMIN, enabled=False)
 def hpc_slurm_node_update(
     node: str, body: dict[str, Any], *, cluster: str = "default", dry_run: bool = True
 ) -> Any:
@@ -113,7 +113,7 @@ def hpc_slurm_node_update(
     return mutation("slurm", cluster, "update_node", node, body, dry_run=dry_run)
 
 
-@api_tool(Role.ADMIN)
+@api_tool(Role.ADMIN, enabled=False)
 def hpc_slurm_job_update(
     job_id: str, body: dict[str, Any], *, cluster: str = "default", dry_run: bool = True
 ) -> Any:
@@ -121,15 +121,44 @@ def hpc_slurm_job_update(
     return mutation("slurm", cluster, "update_job", job_id, body, dry_run=dry_run)
 
 
-@api_tool(Role.ADMIN)
+@api_tool(Role.ADMIN, enabled=False)
 def hpc_slurm_job_cancel(job_id: str, *, cluster: str = "default", dry_run: bool = True) -> Any:
     """Preview or cancel a Slurm job. This prototype requires admin role."""
     return mutation("slurm", cluster, "cancel_job", job_id, dry_run=dry_run)
 
 
-@api_tool(Role.ADMIN)
+@api_tool(Role.ADMIN, enabled=False)
 def hpc_slurm_job_submit(
     body: dict[str, Any], *, cluster: str = "default", dry_run: bool = True
 ) -> Any:
     """Preview or submit a job using the native Slurm request body."""
     return mutation("slurm", cluster, "submit_job", body, dry_run=dry_run)
+
+
+@api_tool(Role.ADMIN)
+def hpc_slurm_node_inspect(node: str, *, cluster: str = "default") -> Any:
+    """Inspect one explicitly authorized node through a trusted host binding."""
+    from hpc_pilot.api.operations.executor import execute_bound
+
+    return execute_bound("slurm.node.inspect", cluster, {"node": node}, preview=False)
+
+
+@api_tool(Role.ADMIN)
+def hpc_slurm_node_drain(
+    node: str,
+    reason: str,
+    *,
+    cluster: str = "default",
+    dry_run: bool = True,
+    approval_id: str | None = None,
+) -> Any:
+    """Preview or request an approved drain of one explicitly authorized node."""
+    from hpc_pilot.api.operations.executor import execute_bound
+
+    return execute_bound(
+        "slurm.node.drain",
+        cluster,
+        {"node": node, "reason": reason},
+        preview=dry_run,
+        approval_id=approval_id,
+    )

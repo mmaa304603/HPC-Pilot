@@ -137,7 +137,7 @@ YAML; explicitly pass `HPC_PILOT_HOME` through sudo if you customized it.
 
 Use `slurm --help` and `slurm accounting --help` for arguments. Native mutation
 bodies must match the server schema. The API CLI exposes Slurm reads only;
-agent tools expose selected writes with role checks and previews.
+the trusted operational interface below exposes one typed write prototype.
 `scheduler_api_version` and `accounting_api_version` select versions independently.
 Blank values inherit the legacy `api_version` setting; explicit `auto` overrides
 that fallback and requires exactly one advertised version in that namespace.
@@ -170,6 +170,58 @@ accounting endpoints. Check the database plugin and service configuration;
 choosing a version alone cannot add endpoints. Discovery alone cannot determine
 whether the plugin is missing, disabled, or hidden by a proxy. Setup reports
 `plugin_unavailable` only after probing the installed plugin list.
+
+### Trusted Slurm operational interface
+
+[`operations/`](operations/) supplies an authenticated execution boundary above
+the existing native client. It does not install a listener or replace
+`slurmrestd`. Trusted host code explicitly provisions administrator credential
+digests, application roles, exact cluster/resource grants, backend bindings and
+a policy provider. No environment role or caller-supplied identity establishes
+authority. The dedicated backend account must already have the necessary native
+Slurm authority; this package neither grants nor bypasses that authority.
+
+`OperationExecutor` authenticates each call and validates typed, bounded inputs,
+role, authority, resource scope, policy and required approval before connecting.
+`ExecutionContext` separates the requesting actor from the native backend
+identity. Missing policy, denial, malformed decisions and evaluation exceptions
+fail closed. `PolicyRequest.to_dict()` is the input contract for a future OPA
+adapter; no OPA integration is installed in this batch.
+
+The initial catalog contains only `slurm.node.inspect` and `slurm.node.drain`.
+Drain accepts one literal node and a bounded reason, requires a distinct
+authorized approver, consumes approval before dispatch, and performs one read
+to verify the drain flag and reason. Preview makes no backend request; native
+acceptance and verified completion have separate result states. Neither drain
+acceptance nor verification establishes that running jobs have finished.
+Uncertain writes are never retried automatically.
+
+The tool bridges `hpc_slurm_node_inspect` and `hpc_slurm_node_drain` require
+`executor.bind(authenticated_credential)` in trusted host code. They fail closed
+without that binding. Generic node/job update, job submit and job cancel tools
+are disabled, including direct wrapper calls; `_api.mutation("slurm", ...)`
+also rejects them. Callers must migrate to registered typed operations as those
+operations are implemented. Low-level `SlurmClient` mutations remain available
+only as internal credential-owning adapter code.
+
+Keep privileged credentials and runtime construction outside agent-controlled
+code. This is a request boundary, not a sandbox against arbitrary Python running
+in the credential-owning process. Legacy diagnostic reads and the API CLI still
+use their existing native credentials and are outside this new boundary; do
+not place the dedicated administrative credentials in their configuration.
+
+Approvals currently live in one executor process, expire after five minutes,
+and bind the requester, operation revision, arguments, grants, cluster and
+backend configuration. They cannot be shared across workers or restored after a
+restart. A durable approval store, authenticated gateway and identity-provider
+integration remain future work. The `Authenticator` and `Backend` protocols
+preserve the option of native per-user identities without enabling researcher
+self-service in this administrator-only prototype.
+
+Local setup, verification and next-batch instructions are in
+[`batch_deployments/SLURM_BATCH2_DEPLOYMENT.md`](batch_deployments/SLURM_BATCH2_DEPLOYMENT.md).
+That folder and `tests/` remain Git-ignored by explicit project preference;
+they must be distributed separately to reproduce the local test suite.
 
 ## Warewulf setup and usage
 
@@ -255,8 +307,11 @@ request, though Slurm may obtain a local token. Slurm/Warewulf `schema()` and
 `capabilities()` inspect the deployed contract; `schema(refresh=True)` refreshes
 the instance cache. Endpoint checks do not validate every payload field.
 
-Use `hpc_pilot.dispatch.invoke` when integrating agent tools so role checks,
-previews, and audit records apply. Direct clients execute mutations immediately.
+Use `hpc_pilot.dispatch.invoke` when integrating existing agent tools so role
+checks, previews, and audit records apply. The new Slurm operational tools also
+require the authenticated executor binding described above; dispatcher checks
+alone do not authorize them. Direct native clients execute mutations immediately
+and belong only in trusted credential-owning code.
 
 ## Updates and troubleshooting
 

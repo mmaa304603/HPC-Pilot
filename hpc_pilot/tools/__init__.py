@@ -87,6 +87,8 @@ from hpc_pilot.tools.slurm import (  # noqa: F401
     hpc_slurm_job_status,
     hpc_slurm_job_submit,
     hpc_slurm_job_update,
+    hpc_slurm_node_drain,
+    hpc_slurm_node_inspect,
     hpc_slurm_node_status,
     hpc_slurm_node_update,
     hpc_slurm_partition_list,

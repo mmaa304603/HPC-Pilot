@@ -2,6 +2,10 @@
 
 No local model or version compatibility layer is maintained. Operations validate
 their method/path against the deployed OpenAPI document before being sent.
+
+This is a trusted internal backend adapter, not an authorization boundary. Native
+mutation bodies and credentials must never be exposed directly to an agent or
+remote request. Use api.operations for authenticated, scoped administration.
 """
 
 from __future__ import annotations

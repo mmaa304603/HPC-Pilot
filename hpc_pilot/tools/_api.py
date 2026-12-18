@@ -69,6 +69,10 @@ def mutation(
     service: str, cluster: str, operation: str, *args: Any, dry_run: bool = True, **kwargs: Any
 ) -> Any:
     """Preview locally or send one explicitly selected native operation."""
+    if service == "slurm":
+        raise PermissionError(
+            "Generic Slurm mutations are internal-only; use an authenticated typed operation."
+        )
     if not isinstance(dry_run, bool):
         raise ValueError("dry_run must be a boolean.")
     settings = service_settings(service, cluster)
@@ -90,6 +94,8 @@ def mutation(
 
 def api_tool(
     role: Role = Role.VIEWER,
+    *,
+    enabled: bool = True,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Register a fixed Python operation with JSON arguments and strict dispatch.
 
@@ -152,6 +158,7 @@ def api_tool(
         return hpc_tool(
             name=fn.__name__,
             role=role,
+            enabled=enabled,
             handler=handler,
             schema={
                 "description": inspect.getdoc(fn) or "",
