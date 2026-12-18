@@ -8,6 +8,9 @@ clusters:
       client:
         url: 127.0.0.1:6820
         api_version: auto
+        # Blank inherits api_version; auto discovers each namespace independently.
+        scheduler_api_version: ''
+        accounting_api_version: ''
         # CLI and agent: blank credentials_file obtains a fresh local JWT per client.
         # Set false for file-only authentication; remote clients need saved credentials.
         allow_local_token: true

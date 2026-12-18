@@ -31,7 +31,12 @@ def service_settings(service: str, cluster: str = "default") -> dict[str, Any]:
         settings["user"] = pwd.getpwuid(os.geteuid()).pw_name
     allowed = {"url", "user", "timeout", "credentials_file"}
     if service == "slurm":
-        allowed |= {"api_version", "allow_local_token"}
+        allowed |= {
+            "api_version",
+            "scheduler_api_version",
+            "accounting_api_version",
+            "allow_local_token",
+        }
     if settings.keys() - allowed:
         raise ValueError(f"Unexpected {service} settings for cluster {cluster!r}.")
     required = ["url"]

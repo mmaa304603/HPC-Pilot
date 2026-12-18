@@ -6,6 +6,7 @@ import copy
 import math
 import os
 import pwd
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -157,6 +158,13 @@ def validate_document(document: Any) -> dict[str, Any]:
                         raise ValueError("allow_local_token must be a boolean.")
                 elif not isinstance(value, str):
                     raise ValueError(f"Client {key} must be a string.")
+                elif (
+                    service == "slurm"
+                    and key in ("api_version", "scheduler_api_version", "accounting_api_version")
+                    and value.strip() not in ("", "auto")
+                    and not re.fullmatch(r"v\d+\.\d+\.\d+", value.strip())
+                ):
+                    raise ValueError(f"{key} must be auto or have the form v0.0.XX.")
             service_url(client.get("url", defaults[service]["client"]["url"]))
     return document
 

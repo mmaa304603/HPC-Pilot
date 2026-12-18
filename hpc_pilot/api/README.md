@@ -138,8 +138,21 @@ YAML; explicitly pass `HPC_PILOT_HOME` through sudo if you customized it.
 Use `slurm --help` and `slurm accounting --help` for arguments. Native mutation
 bodies must match the server schema. The API CLI exposes Slurm reads only;
 agent tools expose selected writes with role checks and previews.
-`api_version: auto` requires exactly one advertised version in the requested
-namespace. For multiple versions, select an advertised `v0.0.XX` explicitly.
+`scheduler_api_version` and `accounting_api_version` select versions independently.
+Blank values inherit the legacy `api_version` setting; explicit `auto` overrides
+that fallback and requires exactly one advertised version in that namespace.
+For multiple versions, pin an advertised `v0.0.XX` for each namespace.
+Discovery never changes the configured settings or selects the newest version.
+The CLI supports `--scheduler-api-version`, `--accounting-api-version`, and
+`slurm versions --namespace slurmdb` (the default namespace is `slurm`).
+
+`capabilities` reports each namespace's advertised versions, selection errors,
+and paths; it does not establish backend health or authorization. Its legacy
+`api_version` field remains the selected scheduler version, or null if selection
+is unresolved. The top-level `paths` combines only selected namespace versions.
+Local batch deployment contracts and reports live in the Git-ignored
+`batch_deployments/` folder, including prerequisites, error codes, configuration
+migration, and a read-only test-cluster verification procedure.
 
 ### Accounting is optional
 
@@ -152,10 +165,11 @@ setup only when those prerequisites are met. Older versioned database plugins,
 such as `openapi/dbv0.0.38`, are currently rejected by automated setup and need
 site-specific configuration alongside the scheduler plugin.
 
-If `accounting accounts` reports **`Expected one slurmdb API version; found []`**,
-the server advertises no accounting endpoints. The suggestion to set a version
-is misleading in this case: enable the database API and verify its backing
-accounting service. Choosing a version alone cannot add endpoints.
+If accounting reports `namespace_unavailable`, the server advertises no
+accounting endpoints. Check the database plugin and service configuration;
+choosing a version alone cannot add endpoints. Discovery alone cannot determine
+whether the plugin is missing, disabled, or hidden by a proxy. Setup reports
+`plugin_unavailable` only after probing the installed plugin list.
 
 ## Warewulf setup and usage
 

@@ -1,5 +1,8 @@
 tests/*
 
+# Local batch deployment contracts and reports
+/batch_deployments/
+
 # Private API settings and generated credentials
 # Keep obsolete private files untracked if they reappear; not runtime inputs.
 /*.ini

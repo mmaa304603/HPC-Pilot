@@ -14,11 +14,13 @@ from hpc_pilot.api.slurm import SlurmClient
 def register(services: Any) -> None:
     parser = services.add_parser("slurm", help="Read-only Slurm REST queries")
     connection_options(parser)
-    parser.add_argument("--api-version", help="Override the configured API version")
+    parser.add_argument("--api-version", help="Legacy fallback version for both namespaces")
+    parser.add_argument("--scheduler-api-version", help="Scheduler version or auto")
+    parser.add_argument("--accounting-api-version", help="Accounting version or auto")
     commands = parser.add_subparsers(dest="operation", required=True)
-    commands.add_parser("versions", help="List scheduler API versions").set_defaults(
-        operation_handler=_versions
-    )
+    versions = commands.add_parser("versions", help="List advertised namespace versions")
+    versions.add_argument("--namespace", choices=("slurm", "slurmdb"), default="slurm")
+    versions.set_defaults(operation_handler=_versions)
     commands.add_parser("capabilities", help="Inspect the selected server API").set_defaults(
         operation_handler=lambda client, args: client.capabilities()
     )
@@ -50,7 +52,7 @@ def run(args: argparse.Namespace, section: Any, context: CommandContext) -> dict
 
 
 def _versions(client: SlurmClient, args: argparse.Namespace) -> dict[str, Any]:
-    return {"versions": client.versions()}
+    return {"versions": client.versions(args.namespace)}
 
 
 def _query(client: SlurmClient, args: argparse.Namespace, *, resource: str) -> dict[str, Any]:

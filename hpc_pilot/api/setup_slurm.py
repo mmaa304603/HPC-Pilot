@@ -13,9 +13,16 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from hpc_pilot.api import config
-from hpc_pilot.api.slurm import SlurmAPIError, SlurmClient, user_token
+from hpc_pilot.api.slurm import SlurmAPIError, SlurmClient, user_token, version_setting
+
+
+class MissingPluginError(ValueError):
+    """An explicitly probed native plugin is not installed."""
+
+    code = "plugin_unavailable"
 
 
 def run(command: list[str], *, check: bool = True, timeout: int = 30):
@@ -88,20 +95,28 @@ def scheduler_options(
     version: str = "auto",
     *,
     accounting: bool = False,
+    accounting_version: str | None = None,
 ) -> list[str]:
     """Use versioned content plugins before 23.11, and slurmctld afterward."""
-    if version != "auto" and not re.fullmatch(r"v\d+\.\d+\.\d+", version):
-        raise ValueError("Invalid configured Slurm API version.")
-    if "openapi/slurmctld" in plugins:
-        if accounting and "openapi/slurmdbd" not in plugins:
-            raise ValueError("The installed slurmrestd has no accounting API plugin.")
+    version = version_setting(version) or "auto"
+    accounting_version = version_setting(accounting_version) or version
+    installed = set(re.findall(r"openapi/[\w.]+", plugins))
+    if "openapi/slurmctld" in installed:
+        if accounting and "openapi/slurmdbd" not in installed:
+            raise MissingPluginError("The installed slurmrestd has no accounting API plugin.")
         selected = "slurmctld,slurmdbd" if accounting else "slurmctld"
-        return ["-s", selected] + ([] if version == "auto" else ["-d", version])
-    if accounting:
-        raise ValueError("Legacy accounting plugins require site-specific setup.")
+        parser_versions = [version, accounting_version] if accounting else [version]
+        # Data parsers apply to both plugins. Load the union when both are pinned;
+        # leave the native default when either namespace requests discovery.
+        parsers = (
+            [] if "auto" in parser_versions else ["-d", ",".join(dict.fromkeys(parser_versions))]
+        )
+        return ["-s", selected, *parsers]
     versions = set(re.findall(r"openapi/(v\d+\.\d+\.\d+)\b", plugins))
     if not versions or (version != "auto" and version not in versions):
-        raise ValueError("The installed slurmrestd has no matching scheduler API plugin.")
+        raise MissingPluginError("The installed slurmrestd has no matching scheduler API plugin.")
+    if accounting:
+        raise ValueError("Legacy accounting plugins require site-specific setup.")
     selected = (
         max(versions, key=lambda v: tuple(map(int, v[1:].split("."))))
         if version == "auto"
@@ -173,7 +188,8 @@ def verify(
     slurm_conf: Path,
     *,
     accounting: bool = False,
-) -> str:
+    accounting_version: str | None = None,
+) -> dict[str, str]:
     deadline = time.monotonic() + 30
     while True:
         try:
@@ -181,22 +197,37 @@ def verify(
                 url,
                 user_token(username, str(slurm_conf)),
                 username,
-                None if version == "auto" else version,
                 timeout=3,
+                scheduler_api_version=version,
+                accounting_api_version=accounting_version or version,
             )
-            selected = client.select_version()
-            response = client.query("ping")
-            if any(ping.get("pinged") == "DOWN" for ping in response.get("pings", [])):
-                raise SlurmAPIError("The REST service reports the controller is DOWN.")
+            selected = {"scheduler_api_version": client.select_version()}
+            verify_ping(client.query("ping"), "controller")
             if accounting:
-                response = client.accounting_query("ping")
-                if any(ping.get("pinged") == "DOWN" for ping in response.get("pings", [])):
-                    raise SlurmAPIError("The REST service reports slurmdbd is DOWN.")
+                selected["accounting_api_version"] = client.select_version("slurmdb")
+                verify_ping(client.accounting_query("ping"), "slurmdbd")
             return selected
-        except SlurmAPIError:
-            if time.monotonic() >= deadline:
+        except SlurmAPIError as exc:
+            if exc.code != "service_unavailable" or time.monotonic() >= deadline:
                 raise
             time.sleep(0.5)
+
+
+def verify_ping(response: dict[str, Any], service: str) -> None:
+    """Do not report verification from an empty or unrecognized native response."""
+    pings = response.get("pings")
+    if (
+        not isinstance(pings, list)
+        or not pings
+        or any(
+            not isinstance(ping, dict) or ping.get("pinged") not in ("UP", "DOWN") for ping in pings
+        )
+    ):
+        raise SlurmAPIError(f"Unrecognized {service} ping response.", code="invalid_response")
+    if not any(ping["pinged"] == "UP" for ping in pings):
+        raise SlurmAPIError(
+            f"The REST service reports {service} is DOWN.", code="service_unavailable"
+        )
 
 
 def setup(
@@ -216,7 +247,11 @@ def setup(
         raise ValueError("Accounting API setup requires accounting_storage/slurmdbd.")
     port = config.setup_port(settings["slurm"]["url"])
     url = f"http://127.0.0.1:{port}"
-    version = settings["slurm"].get("api_version", "auto").strip() or "auto"
+    legacy_version = version_setting(settings["slurm"].get("api_version")) or "auto"
+    version = version_setting(settings["slurm"].get("scheduler_api_version")) or legacy_version
+    accounting_version = (
+        version_setting(settings["slurm"].get("accounting_api_version")) or legacy_version
+    )
     slurm_user = pwd.getpwnam(current.get("slurmuser", "slurm"))
     if "statesavelocation" not in current:
         raise ValueError("Set StateSaveLocation explicitly before running automatic setup.")
@@ -287,9 +322,14 @@ def setup(
     probe = ["runuser", "-u", service_user, "--", binary, "-f", str(conf)]
     authentication = run([*probe, "-a", "list"])
     if "rest_auth/jwt" not in authentication.stdout + authentication.stderr:
-        raise ValueError("The installed slurmrestd has no JWT authentication plugin.")
+        raise MissingPluginError("The installed slurmrestd has no JWT authentication plugin.")
     plugins = run([*probe, "-s", "list"])
-    options = scheduler_options(plugins.stdout + plugins.stderr, version, accounting=accounting)
+    options = scheduler_options(
+        plugins.stdout + plugins.stderr,
+        version,
+        accounting=accounting,
+        accounting_version=accounting_version,
+    )
     override = override_path or Path("/etc/systemd/system/slurmrestd.service.d/50-hpc-pilot.conf")
     if override.parent.is_symlink():
         raise ValueError("REST service override directory must not be a symlink.")
@@ -312,13 +352,20 @@ def setup(
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "enable", "slurmrestd"])
     run(["systemctl", "restart", "slurmrestd"])
-    selected = verify(client_user, url, version, conf, accounting=accounting)
+    selected = verify(
+        client_user,
+        url,
+        version,
+        conf,
+        accounting=accounting,
+        accounting_version=accounting_version,
+    )
     config.update_config(
         path,
         "slurm",
         {
             "url": f"127.0.0.1:{port}",
-            "api_version": selected,
+            **selected,
             "user": "",
         },
         uid=owner.pw_uid,

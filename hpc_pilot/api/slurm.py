@@ -13,12 +13,13 @@ import pwd
 import re
 import subprocess
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from typing import Any, cast
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from hpc_pilot.api.config import expand_path
+from hpc_pilot.api.config import expand_path, service_url
 
 _VERSION = re.compile(r"v\d+\.\d+\.\d+")
 
@@ -30,6 +31,30 @@ class SlurmAPIError(RuntimeError):
         super().__init__(message)
         self.status = status
         self.code = code
+        # Set only after dispatching a mutation whose result cannot be verified.
+        self.outcome_unknown = False
+
+
+class SlurmConfigurationError(ValueError):
+    """Invalid local client settings; no native operation has been sent."""
+
+    code = "invalid_configuration"
+
+
+def version_setting(value: str | None) -> str | None:
+    """Blank/None inherits; 'auto' explicitly requests namespace discovery."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise SlurmConfigurationError("API version must be auto or have the form v0.0.XX.")
+    value = value.strip()
+    if value and value != "auto" and not _VERSION.fullmatch(value):
+        raise SlurmConfigurationError("API version must be auto or have the form v0.0.XX.")
+    return value or None
+
+
+def _invalid_json_constant(value: str) -> None:
+    raise ValueError("Non-finite JSON number.")
 
 
 def user_token(username: str, slurm_conf: str | None = None) -> str:
@@ -77,7 +102,9 @@ class SlurmClient:
     """Connect to a configured Slurm REST service with JWT authentication.
 
     ``base_url`` is the service root, e.g. ``http://127.0.0.1:6820``.
-    ``api_version`` is explicit because supported versions vary by server.
+    ``api_version`` is a legacy fallback for both namespaces. Namespace-specific
+    settings override it, including an explicit ``auto``. Discovery never changes
+    these settings; each namespace is selected independently from cached OpenAPI.
     """
 
     base_url: str
@@ -86,35 +113,45 @@ class SlurmClient:
     api_version: str | None = None
     timeout: float = 10.0
     max_response_bytes: int = 16 * 1024 * 1024
+    scheduler_api_version: str | None = field(default=None, kw_only=True)
+    accounting_api_version: str | None = field(default=None, kw_only=True)
     _schema: dict[str, Any] | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        url = urlsplit(self.base_url)
+        try:
+            self.base_url = service_url(self.base_url)
+        except ValueError:
+            raise SlurmConfigurationError("Invalid Slurm HTTP(S) service address.") from None
         if (
-            url.scheme not in ("http", "https")
-            or not url.hostname
-            or url.username is not None
-            or url.password is not None
-            or url.query
-            or url.fragment
+            not isinstance(self.token, str)
+            or not isinstance(self.username, str)
+            or not self.token
+            or not self.username
         ):
-            raise ValueError("URL must be an HTTP(S) service root without credentials or query.")
-        self.base_url = self.base_url.rstrip("/")
-        if not self.token or not self.username:
-            raise ValueError("A Slurm JWT and username are required.")
+            raise SlurmConfigurationError("A Slurm JWT and username are required.")
         if self.token == "daemon":
-            raise ValueError(
+            raise SlurmConfigurationError(
                 "SLURM_JWT=daemon is for the REST server only; "
                 "obtain a user JWT with scontrol token."
             )
         if any(c in self.token + self.username for c in "\r\n"):
-            raise ValueError("Credentials must not contain newlines.")
-        if self.api_version is not None and not _VERSION.fullmatch(self.api_version):
-            raise ValueError("API version must have the form v0.0.XX.")
-        if not math.isfinite(self.timeout) or self.timeout <= 0:
-            raise ValueError("Timeout must be a positive, finite number.")
-        if self.max_response_bytes <= 0:
-            raise ValueError("Response limit must be positive.")
+            raise SlurmConfigurationError("Credentials must not contain newlines.")
+        self.api_version = version_setting(self.api_version)
+        self.scheduler_api_version = version_setting(self.scheduler_api_version)
+        self.accounting_api_version = version_setting(self.accounting_api_version)
+        if (
+            isinstance(self.timeout, bool)
+            or not isinstance(self.timeout, (int, float))
+            or not math.isfinite(self.timeout)
+            or self.timeout <= 0
+        ):
+            raise SlurmConfigurationError("Timeout must be a positive, finite number.")
+        if (
+            isinstance(self.max_response_bytes, bool)
+            or not isinstance(self.max_response_bytes, int)
+            or self.max_response_bytes <= 0
+        ):
+            raise SlurmConfigurationError("Response limit must be a positive integer.")
 
     def _get(self, path: str) -> dict[str, Any]:
         return self._request("GET", path)
@@ -151,8 +188,14 @@ class SlurmClient:
             with opener.open(request, timeout=self.timeout) as response:
                 payload = response.read(self.max_response_bytes + 1)
                 if len(payload) > self.max_response_bytes:
-                    raise SlurmAPIError("Slurm response exceeds the configured size limit.")
-                result = json.loads(payload) if payload else {}
+                    raise SlurmAPIError(
+                        "Slurm response exceeds the configured size limit.",
+                        code="response_too_large",
+                    )
+                length = response.headers.get("Content-Length")
+                if length is not None and int(length) != len(payload):
+                    raise SlurmAPIError("Slurm response was truncated.", code="invalid_response")
+                result = json.loads(payload, parse_constant=_invalid_json_constant)
         except HTTPError as exc:
             try:
                 detail = self._http_error_detail(exc)
@@ -162,25 +205,36 @@ class SlurmClient:
                 401: "Check or refresh SLURM_JWT.",
                 403: "Check the user's Slurm permissions.",
                 404: "Check the service URL and supported API version.",
-                500: (
-                    "Refresh the user JWT, verify SLURM_USER, and check slurmrestd/controller logs."
-                ),
+                500: "Check slurmrestd/controller/database logs; HTTP 500 alone is inconclusive.",
             }.get(exc.code, "Check slurmrestd or its proxy.")
             message = f"HTTP {exc.code}: {hint}"
             if detail:
                 message += f" Slurm response: {detail}"
-            raise SlurmAPIError(message, status=exc.code, code="http_error") from None
-        except (URLError, OSError) as exc:
+            code = {
+                401: "authentication_failed",
+                403: "permission_denied",
+                404: "unsupported_operation"
+                if path != "/openapi.json"
+                else "discovery_unavailable",
+                405: "unsupported_operation",
+                502: "service_unavailable",
+                503: "service_unavailable",
+                504: "service_unavailable",
+            }.get(exc.code, "http_error")
+            raise SlurmAPIError(message, status=exc.code, code=code) from None
+        except (URLError, OSError, HTTPException) as exc:
             detail = str(exc).replace(self.token, "[redacted]")
             raise SlurmAPIError(
                 f"Unable to complete Slurm request: {detail}. "
                 "For a mutation, verify server state before retrying.",
-                code="transport_error",
+                code="service_unavailable",
             ) from None
-        except (ValueError, UnicodeError):
-            raise SlurmAPIError("slurmrestd returned invalid JSON.") from None
+        except (ValueError, UnicodeError, RecursionError):
+            raise SlurmAPIError(
+                "slurmrestd returned invalid JSON.", code="invalid_response"
+            ) from None
         if not isinstance(result, dict):
-            raise SlurmAPIError("Expected a JSON object from slurmrestd.")
+            raise SlurmAPIError("Expected a JSON object from slurmrestd.", code="invalid_response")
         if result.get("errors"):
             detail = json.dumps(result["errors"]).replace(self.token, "[redacted]")[:2000]
             raise SlurmAPIError(f"Slurm reported errors: {detail}", code="slurm_error")
@@ -189,12 +243,16 @@ class SlurmClient:
     def _http_error_detail(self, error: HTTPError) -> str:
         """Extract a bounded server diagnostic without exposing the user's token."""
         try:
-            body = error.read(8192).decode("utf-8", errors="replace").strip()
-        except OSError:
+            body = (
+                error.read(min(8192, self.max_response_bytes))
+                .decode("utf-8", errors="replace")
+                .strip()
+            )
+        except (OSError, HTTPException):
             return ""
         try:
             data = json.loads(body)
-        except ValueError:
+        except (ValueError, RecursionError):
             # Plain authentication failures are useful; proxy HTML pages are not.
             detail = body if error.headers.get_content_type() == "text/plain" else ""
         else:
@@ -210,9 +268,27 @@ class SlurmClient:
     def schema(self, *, refresh: bool = False) -> dict[str, Any]:
         """Return native OpenAPI, cached for this client instance."""
         if self._schema is None or refresh:
+            # A failed refresh must not leave stale capabilities usable.
+            self._schema = None
             schema = self._get("/openapi.json")
-            if not isinstance(schema.get("paths"), dict):
-                raise SlurmAPIError("OpenAPI response has no paths object.")
+            paths = schema.get("paths")
+            if not isinstance(paths, dict) or any(
+                not isinstance(path, str)
+                or not path.startswith("/")
+                or any(c.isspace() or ord(c) < 32 for c in path)
+                or "?" in path
+                or "#" in path
+                or not isinstance(methods, dict)
+                or any(
+                    method in ("get", "post", "put", "patch", "delete")
+                    and not isinstance(operation, dict)
+                    for method, operation in methods.items()
+                )
+                for path, methods in paths.items()
+            ):
+                raise SlurmAPIError(
+                    "OpenAPI response has an invalid paths object.", code="invalid_response"
+                )
             self._schema = schema
         return self._schema
 
@@ -229,31 +305,63 @@ class SlurmClient:
 
     def select_version(self, namespace: str = "slurm") -> str:
         versions = self.versions(namespace)
-        if self.api_version is None:
+        setting = "scheduler_api_version" if namespace == "slurm" else "accounting_api_version"
+        selected = version_setting(getattr(self, setting)) or version_setting(self.api_version)
+        if not versions:
+            raise SlurmAPIError(
+                f"No {namespace} namespace is advertised. Check the native OpenAPI plugin "
+                "and service configuration; selecting a version cannot enable endpoints.",
+                code="namespace_unavailable",
+            )
+        if selected in (None, "auto"):
             if len(versions) != 1:
                 raise SlurmAPIError(
                     f"Expected one {namespace} API version; found {versions}. "
-                    "Set api_version explicitly in configuration.",
-                    code="version_unavailable",
+                    f"Set {setting} explicitly in configuration.",
+                    code="version_ambiguous",
                 )
-            self.api_version = versions[0]
-        if self.api_version not in versions:
+            selected = versions[0]
+        if selected not in versions:
             raise SlurmAPIError(
-                f"{namespace}/{self.api_version} is unavailable on this server.",
+                f"{namespace}/{selected} is unavailable on this server; advertised: {versions}.",
                 code="version_unavailable",
             )
-        return self.api_version
+        return selected
 
     def capabilities(self) -> dict[str, Any]:
-        version = self.select_version()
-        return {
-            "api_version": version,
-            "paths": {
+        """Advertised operations, not a health check or authorization guarantee."""
+        namespaces = {}
+        paths = {}
+        for namespace in ("slurm", "slurmdb"):
+            versions = self.versions(namespace)
+            selected = None
+            error = None
+            try:
+                selected = self.select_version(namespace)
+            except SlurmAPIError as exc:
+                error = {"code": exc.code, "message": str(exc)}
+            advertised = {
                 path: [m.upper() for m in methods if m in ("get", "post", "put", "patch", "delete")]
                 for path, methods in self.schema()["paths"].items()
-                if path.startswith((f"/slurm/{version}/", f"/slurmdb/{version}/"))
-                and isinstance(methods, dict)
-            },
+                if any(path.startswith(f"/{namespace}/{v}/") for v in versions)
+            }
+            namespaces[namespace] = {
+                "advertised": bool(versions),
+                "versions": versions,
+                "selected_version": selected,
+                "selection_error": error,
+                "health": "not_checked",
+                "paths": advertised,
+            }
+            paths.update(
+                {p: m for p, m in advertised.items() if p.startswith(f"/{namespace}/{selected}/")}
+            )
+        return {
+            "api_version": namespaces["slurm"]["selected_version"],
+            "scheduler_api_version": namespaces["slurm"]["selected_version"],
+            "accounting_api_version": namespaces["slurmdb"]["selected_version"],
+            "namespaces": namespaces,
+            "paths": paths,
         }
 
     def _operation(
@@ -291,7 +399,17 @@ class SlurmClient:
         path = matches[0]
         if identifier is not None:
             path = re.sub(r"\{[^}]+\}", lambda _: quote(identifier, safe=""), path)
-        return self._request(method, path, params=params, body=body)
+        try:
+            return self._request(method, path, params=params, body=body)
+        except SlurmAPIError as exc:
+            if method != "GET" or endpoint in ("job/{id}/requeue", "reconfigure"):
+                # Once dispatched, even a malformed response or server error can
+                # follow a side effect. Never imply rollback or retry the request.
+                exc.outcome_unknown = True
+                exc.args = (
+                    f"{exc} Mutation outcome unknown; verify server state before retrying.",
+                )
+            raise
 
     def query(
         self,
