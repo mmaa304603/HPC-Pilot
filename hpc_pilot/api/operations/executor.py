@@ -22,6 +22,7 @@ from hpc_pilot.api.operations.contracts import (
     ExecutionContext,
     Operation,
     OperationError,
+    OperationPlan,
     OperationResult,
     OperationScope,
     Policy,
@@ -92,6 +93,7 @@ class _Approval:
     cluster: str
     arguments: Mapping[str, Any]
     backend_binding: str
+    request_binding: str | None = None
 
 
 def _audit_result(result: OperationResult) -> None:
@@ -186,6 +188,80 @@ class OperationExecutor:
         except Exception:
             raise OperationError("authentication_failed") from None
 
+    def authenticate(self, credential: str) -> Principal:
+        """Authenticate host sessions without accepting caller-supplied identity fields."""
+        return self._authenticate(credential)
+
+    def plan(
+        self, credential: str, operation: str, cluster: str, arguments: dict[str, Any]
+    ) -> OperationPlan:
+        """Validate and authorize without native I/O; execution always checks again."""
+        op, context, values = self._prepare(
+            credential, operation, cluster, arguments, uuid.uuid4().hex
+        )
+        self._evaluate(op, context, values, "preview")
+        if self._authenticate(credential) != context.principal:
+            raise OperationError("authentication_changed")
+        return OperationPlan(
+            context,
+            op.classification,
+            self._fingerprint(op, context, values),
+            op.approval_required,
+        )
+
+    def reconcile(
+        self, credential: str, operation: str, cluster: str, arguments: dict[str, Any]
+    ) -> OperationResult:
+        """Authorized verification only. Never dispatch or retry a mutation.
+
+        A false postcondition is not proof that an uncertain mutation had no effect.
+        Only a verified result permits a workflow to advance automatically.
+        """
+        result = OperationResult(uuid.uuid4().hex, "invalid", "unresolved", "denied")
+        try:
+            op, context, values = self._prepare(
+                credential, operation, cluster, arguments, result.request_id
+            )
+            self._evaluate(op, context, values, "verify")
+            if self._authenticate(credential) != context.principal:
+                raise OperationError("authentication_changed")
+            result = replace(
+                result,
+                operation=op.name,
+                cluster=cluster,
+                actor=context.principal.actor_id,
+                application_role=context.principal.role.value,
+                backend_identity=context.backend.username,
+                scope=context.scope,
+            )
+            if op.classification is not Classification.WRITE or op.verify is None:
+                raise OperationError("verification_unavailable")
+            token = _authorized.set((self, context, values))
+            try:
+                client = self._backend.connect(context)
+                if client.username != context.backend.username:
+                    raise OperationError("backend_identity_mismatch")
+                verified = self._hook(op, client, values, "verify")
+                if type(verified) is not bool:
+                    raise OperationError("invalid_verification")
+                result = replace(
+                    result,
+                    status="verified" if verified else "accepted",
+                    verification="verified" if verified else "pending",
+                    data={"postcondition_observed": verified},
+                )
+            finally:
+                _authorized.reset(token)
+        except OperationError as exc:
+            result = replace(result, error_code=exc.code)
+        except Exception:
+            result = replace(result, status="failed", error_code="verification_failed")
+        try:
+            self._audit(result)
+        except Exception:
+            result = replace(result, error_code="audit_failed")
+        return result
+
     @contextmanager
     def bind(self, credential: str) -> Iterator[None]:
         """Trusted host binding; never register this method as an agent tool.
@@ -272,13 +348,23 @@ class OperationExecutor:
         return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
     def request_approval(
-        self, credential: str, operation: str, cluster: str, arguments: dict[str, Any]
+        self,
+        credential: str,
+        operation: str,
+        cluster: str,
+        arguments: dict[str, Any],
+        *,
+        request_binding: str | None = None,
     ) -> ApprovalInfo:
         op, context, values = self._prepare(
             credential, operation, cluster, arguments, uuid.uuid4().hex
         )
         if not op.approval_required:
             raise OperationError("approval_not_required")
+        if request_binding is not None and (
+            type(request_binding) is not str or not 1 <= len(request_binding) <= 512
+        ):
+            raise OperationError("invalid_approval_binding")
         self._evaluate(op, context, values, "request_approval")
         info = ApprovalInfo(
             uuid.uuid4().hex, context.principal.actor_id, None, self._clock() + 300, "pending"
@@ -290,6 +376,7 @@ class OperationExecutor:
             cluster,
             values,
             context.backend.binding_id,
+            request_binding,
         )
         with self._approval_lock:
             self._approvals = {
@@ -389,6 +476,7 @@ class OperationExecutor:
         *,
         mode: str = "preview",
         approval_id: str | None = None,
+        approval_binding: str | None = None,
     ) -> OperationResult:
         # Do not echo arbitrary unvalidated argument values or credentials in errors.
         result = OperationResult(
@@ -414,7 +502,10 @@ class OperationExecutor:
             if approval_id is not None or (mode == "execute" and op.approval_required):
                 with self._approval_lock:
                     record = self._get_approval(approval_id)
-                    if record.fingerprint != self._fingerprint(op, context, values):
+                    if (
+                        record.fingerprint != self._fingerprint(op, context, values)
+                        or record.request_binding != approval_binding
+                    ):
                         raise OperationError("approval_invalid")
                 context = replace(context, approval=record.info)
                 result = replace(result, approval_id=record.info.id)

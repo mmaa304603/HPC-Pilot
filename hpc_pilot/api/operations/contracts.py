@@ -83,6 +83,16 @@ class Classification(str, Enum):
 
 
 @dataclass(frozen=True)
+class OperationPlan:
+    """Authorized metadata, never an execution capability or credential."""
+
+    context: ExecutionContext
+    classification: Classification
+    fingerprint: str
+    approval_required: bool
+
+
+@dataclass(frozen=True)
 class InputField:
     """Strict scalar inputs: no coercion, nested native body, or unbounded strings."""
 

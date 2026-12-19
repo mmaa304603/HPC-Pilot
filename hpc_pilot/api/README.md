@@ -171,6 +171,19 @@ choosing a version alone cannot add endpoints. Discovery alone cannot determine
 whether the plugin is missing, disabled, or hidden by a proxy. Setup reports
 `plugin_unavailable` only after probing the installed plugin list.
 
+### Declarative operational workflows
+
+[`workflows/`](workflows/README.md) executes version 2 runbooks through the trusted
+operation contracts. It propagates preview/apply through nested iterations,
+uses structured bounded polling, journals actions in a private SQLite store,
+and reserves resources across interruption. Resume revalidates identity, inputs,
+authority and prior results; uncertain writes use verification-only reconciliation.
+Legacy runbooks and old JSON run records remain disabled for execution/resume.
+
+Run `python -m hpc_pilot.api.workflows.demo` for a self-contained mock demonstration
+with no Slurm connection. See the workflow guide for schema, host integration,
+approval/recovery behavior and single-host coordination limitations.
+
 ### Trusted Slurm operational interface
 
 [`operations/`](operations/) supplies an authenticated execution boundary above
